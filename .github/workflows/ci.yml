@@ -1,0 +1,205 @@
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  repo-checks:
+    name: Repo checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Check no .env or secret files are committed
+        run: |
+          bad=$(git ls-files | grep -E '(^|/)\.env($|\.(?!example$))|\.(pem|key)$' || true)
+          if [ -n "$bad" ]; then
+            echo "::error::Sensitive file(s) tracked in git:"
+            echo "$bad"
+            exit 1
+          fi
+
+      - name: Validate YAML files
+        run: |
+          python3 - <<'PY'
+          import pathlib, sys
+          try:
+              import yaml
+          except ImportError:
+              print("PyYAML not installed; skipping YAML parse check.")
+              sys.exit(0)
+          files = list(pathlib.Path(".github").rglob("*.yml")) + list(pathlib.Path(".github").rglob("*.yaml"))
+          for f in files:
+              with f.open("r", encoding="utf-8") as fh:
+                  yaml.safe_load(fh)
+              print(f"OK: {f}")
+          PY
+
+      - name: Validate JSON files
+        run: |
+          python3 - <<'PY'
+          import json, pathlib
+          for f in pathlib.Path(".").rglob("*.json"):
+              if any(p in f.parts for p in ("node_modules", ".git", "target", "dist")):
+                  continue
+              with f.open("r", encoding="utf-8") as fh:
+                  json.load(fh)
+              print(f"OK: {f}")
+          PY
+
+  backend:
+    name: Backend tests & build
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Detect backend stack
+        id: detect
+        run: |
+          if [ -f backend/pom.xml ]; then
+            echo "stack=maven" >> "$GITHUB_OUTPUT"
+            echo "dir=backend" >> "$GITHUB_OUTPUT"
+          elif [ -f pom.xml ]; then
+            echo "stack=maven" >> "$GITHUB_OUTPUT"
+            echo "dir=." >> "$GITHUB_OUTPUT"
+          elif [ -f backend/pyproject.toml ] || [ -f backend/requirements.txt ]; then
+            echo "stack=python" >> "$GITHUB_OUTPUT"
+            echo "dir=backend" >> "$GITHUB_OUTPUT"
+          else
+            echo "stack=none" >> "$GITHUB_OUTPUT"
+            echo "dir=." >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: No backend yet
+        if: steps.detect.outputs.stack == 'none'
+        run: echo "Backend not scaffolded yet — check will run automatically once backend/pom.xml or backend/pyproject.toml is added."
+
+      - name: Set up JDK 21 (Maven)
+        if: steps.detect.outputs.stack == 'maven'
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+
+      - name: Build and test (Maven)
+        if: steps.detect.outputs.stack == 'maven'
+        working-directory: ${{ steps.detect.outputs.dir }}
+        run: |
+          if [ -x ./mvnw ]; then
+            ./mvnw -B -ntp verify
+          else
+            mvn -B -ntp verify
+          fi
+
+      - name: Verify unit tests ran (Maven)
+        if: steps.detect.outputs.stack == 'maven'
+        working-directory: ${{ steps.detect.outputs.dir }}
+        run: |
+          shopt -s globstar nullglob
+          reports=(**/target/surefire-reports/TEST-*.xml)
+          if [ ${#reports[@]} -eq 0 ]; then
+            echo "::error::No Maven surefire test reports found."
+            exit 1
+          fi
+          skipped=$(grep -h '<testsuite ' "${reports[@]}" | grep -o 'skipped="[0-9]*"' | grep -o '[0-9]*' | awk '{s+=$1} END {print s+0}')
+          echo "Skipped backend tests: ${skipped}"
+          if [ "${skipped}" != "0" ]; then
+            echo "::error::${skipped} backend test(s) were skipped."
+            exit 1
+          fi
+
+      - name: Upload Maven test reports
+        if: failure() && steps.detect.outputs.stack == 'maven'
+        uses: actions/upload-artifact@v4
+        with:
+          name: backend-test-reports
+          path: '**/target/surefire-reports/'
+          retention-days: 7
+
+      - name: Set up Python 3.12
+        if: steps.detect.outputs.stack == 'python'
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install dependencies and run pytest
+        if: steps.detect.outputs.stack == 'python'
+        working-directory: ${{ steps.detect.outputs.dir }}
+        run: |
+          if [ -f pyproject.toml ]; then
+            pip install -e ".[dev]" || pip install -e . pytest
+          elif [ -f requirements.txt ]; then
+            pip install -r requirements.txt pytest
+          fi
+          pytest
+
+  frontend:
+    name: Frontend tests & build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Detect frontend directory
+        id: detect
+        run: |
+          if [ -f frontend/package.json ]; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+            echo "dir=frontend" >> "$GITHUB_OUTPUT"
+          elif [ -f web/package.json ]; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+            echo "dir=web" >> "$GITHUB_OUTPUT"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+            echo "dir=." >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: No frontend yet
+        if: steps.detect.outputs.exists == 'false'
+        run: echo "Frontend not scaffolded yet — check will run automatically once frontend/package.json (or web/package.json) is added."
+
+      - name: Set up Node 22
+        if: steps.detect.outputs.exists == 'true'
+        uses: actions/setup-node@v5
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: ${{ steps.detect.outputs.dir }}/package-lock.json
+
+      - name: Install dependencies
+        if: steps.detect.outputs.exists == 'true'
+        working-directory: ${{ steps.detect.outputs.dir }}
+        run: npm ci
+
+      - name: Lint
+        if: steps.detect.outputs.exists == 'true'
+        working-directory: ${{ steps.detect.outputs.dir }}
+        run: npm run lint --if-present
+
+      - name: Type-check
+        if: steps.detect.outputs.exists == 'true'
+        working-directory: ${{ steps.detect.outputs.dir }}
+        run: npm run typecheck --if-present
+
+      - name: Test
+        if: steps.detect.outputs.exists == 'true'
+        working-directory: ${{ steps.detect.outputs.dir }}
+        run: npm test --if-present
+
+      - name: Build
+        if: steps.detect.outputs.exists == 'true'
+        working-directory: ${{ steps.detect.outputs.dir }}
+        run: npm run build --if-present

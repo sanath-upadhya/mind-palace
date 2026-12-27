@@ -1,0 +1,786 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Mind Palace — Neural Brain Activation Mockup</title>
+  <script src="https://www.gstatic.com/antigravity/web/dev/tailwindcss.min.js"></script>
+  <style>
+    @keyframes fadeSlide {
+      from { opacity: 0; transform: translateY(4px); }
+      to   { opacity: 1; transform: translateY(0); }
+    }
+    .trace-item {
+      animation: fadeSlide 0.25s ease forwards;
+    }
+  </style>
+</head>
+<body class="bg-[var(--background)] text-[var(--foreground)] antialiased min-h-screen flex flex-col">
+
+  <!-- Top Bar -->
+  <header class="border-b border-[var(--border)] bg-[var(--card)] px-4 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-3 sticky top-0 z-20">
+    <div class="flex items-center gap-3 min-w-0">
+      <div class="w-9 h-9 rounded-xl bg-[var(--primary)] text-[var(--primary-foreground)] flex items-center justify-center shrink-0">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M12 5a3 3 0 1 0-5.997.125 4 4 0 0 0-2.526 5.77 4 4 0 0 0 .556 6.588A4 4 0 1 0 12 18Z"/>
+          <path d="M12 5a3 3 0 1 1 5.997.125 4 4 0 0 1 2.526 5.77 4 4 0 0 1-.556 6.588A4 4 0 1 1 12 18Z"/>
+          <path d="M15 13a4.5 4.5 0 0 1-3-4 4.5 4.5 0 0 1-3 4"/>
+        </svg>
+      </div>
+      <div class="min-w-0">
+        <h1 class="font-semibold text-sm sm:text-base truncate">Mind Palace · Neural Brain</h1>
+        <p class="text-xs text-[var(--muted-foreground)] truncate">
+          20 learned topics · 28 weighted synapses · say a topic to watch it fire
+        </p>
+      </div>
+    </div>
+
+    <!-- Mode Switcher -->
+    <div class="flex items-center rounded-lg border border-[var(--border)] bg-[var(--background)] p-0.5 text-xs">
+      <button id="btn-mode-trigger" class="px-3 py-1.5 rounded-md font-medium bg-[var(--primary)] text-[var(--primary-foreground)] transition-colors">
+        Trigger Wave
+      </button>
+      <button id="btn-mode-recall" class="px-3 py-1.5 rounded-md font-medium text-[var(--muted-foreground)] hover:text-[var(--foreground)] transition-colors">
+        Recall Challenge
+      </button>
+    </div>
+  </header>
+
+  <!-- Main Workspace -->
+  <main class="flex-1 grid grid-cols-1 lg:grid-cols-12 min-h-0">
+
+    <!-- Left/Center: Brain Stage -->
+    <section class="lg:col-span-8 p-4 sm:p-5 flex flex-col gap-3 min-w-0">
+
+      <!-- "Say a topic" Prompt Bar -->
+      <div class="rounded-xl border border-[var(--border)] bg-[var(--card)] p-3 space-y-2.5">
+        <form id="trigger-form" class="flex items-center gap-2">
+          <div class="relative flex-1 min-w-0">
+            <input id="topic-input" type="text" placeholder="Say a topic… e.g. poker, cricket, raft, memento, ai agents, ptp"
+              class="w-full rounded-lg border border-[var(--border)] bg-[var(--background)] pl-3.5 pr-3 py-2 text-sm text-[var(--foreground)] placeholder:text-[var(--placeholder)] focus:outline-none focus:border-[var(--primary)]" />
+          </div>
+          <button type="submit" class="px-4 py-2 rounded-lg bg-[var(--primary)] text-[var(--primary-foreground)] text-xs font-semibold hover:opacity-90 shrink-0">
+            Fire Signal
+          </button>
+        </form>
+
+        <div class="flex flex-wrap items-center gap-1.5 text-xs">
+          <span class="text-[var(--muted-foreground)] mr-1">Try saying:</span>
+          <button data-fire="poker" class="quick-chip px-2.5 py-1 rounded-full border border-[var(--border)] bg-[var(--background)] hover:border-[var(--primary)] transition-colors">poker</button>
+          <button data-fire="cricket" class="quick-chip px-2.5 py-1 rounded-full border border-[var(--border)] bg-[var(--background)] hover:border-[var(--primary)] transition-colors">cricket</button>
+          <button data-fire="raft" class="quick-chip px-2.5 py-1 rounded-full border border-[var(--border)] bg-[var(--background)] hover:border-[var(--primary)] transition-colors">raft</button>
+          <button data-fire="churn" class="quick-chip px-2.5 py-1 rounded-full border border-[var(--border)] bg-[var(--background)] hover:border-[var(--primary)] transition-colors">churn of ages</button>
+          <button data-fire="ptp" class="quick-chip px-2.5 py-1 rounded-full border border-[var(--border)] bg-[var(--background)] hover:border-[var(--primary)] transition-colors">clock sync</button>
+          <button data-fire="memento" class="quick-chip px-2.5 py-1 rounded-full border border-[var(--border)] bg-[var(--background)] hover:border-[var(--primary)] transition-colors">memento</button>
+          <button data-fire="agents" class="quick-chip px-2.5 py-1 rounded-full border border-[var(--border)] bg-[var(--background)] hover:border-[var(--primary)] transition-colors">ai agents</button>
+          <button id="replay-wave" class="ml-auto px-2.5 py-1 rounded-full border border-[var(--border)] bg-[var(--background)] text-[var(--muted-foreground)] hover:text-[var(--foreground)] transition-colors">
+            ↻ Replay wave
+          </button>
+        </div>
+      </div>
+
+      <!-- Interactive Human Brain Canvas Container -->
+      <div class="relative rounded-2xl border border-[var(--border)] bg-[var(--card)] overflow-hidden flex-1 min-h-[420px] flex flex-col">
+        <!-- Region Legend Overlay -->
+        <div class="flex flex-wrap items-center justify-between gap-2 px-4 py-2 border-b border-[var(--border)] text-xs text-[var(--muted-foreground)]">
+          <div class="flex flex-wrap items-center gap-3">
+            <span class="flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full bg-[var(--chart-1)]"></span>Frontal · Strategy</span>
+            <span class="flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full bg-[var(--chart-2)]"></span>Parietal · Systems</span>
+            <span class="flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full bg-[var(--chart-3)]"></span>Temporal · Stories</span>
+            <span class="flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full bg-[var(--chart-4)]"></span>Occipital · Models/AI</span>
+            <span class="flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full bg-[var(--chart-5)]"></span>Cerebellum · Craft</span>
+          </div>
+          <span id="status-readout" class="font-mono text-[var(--foreground)]">Active: Poker</span>
+        </div>
+
+        <div class="relative w-full flex-1 min-h-[380px]">
+          <canvas id="brain-canvas" class="w-full h-full block cursor-pointer"></canvas>
+          <!-- Hover tooltip -->
+          <div id="node-tooltip" class="hidden pointer-events-none absolute z-10 rounded-lg border border-[var(--border)] bg-[var(--card)] px-2.5 py-1.5 shadow-lg text-xs max-w-[200px]"></div>
+        </div>
+
+        <!-- Subtle footer hint -->
+        <div class="px-4 py-2 border-t border-[var(--border)] flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--muted-foreground)]">
+          <span class="flex items-center gap-3">
+            <span>● Origin</span>
+            <span>◉ Hop 1 (Direct trigger)</span>
+            <span>○ Hop 2 (Secondary echo)</span>
+          </span>
+          <span>Click any neuron to fire from it</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- Right Panel: Synaptic Firing Trace / Recall Quiz -->
+    <aside class="lg:col-span-4 border-t lg:border-t-0 lg:border-l border-[var(--border)] bg-[var(--card)] p-4 sm:p-5 overflow-y-auto flex flex-col gap-4">
+      <div id="side-panel" class="space-y-4"></div>
+    </aside>
+  </main>
+
+  <script>
+    // Lobes / regions of the brain (normalized inside logical 860 x 560 brain viewBox)
+    const LOBES = {
+      frontal:    { label: "Frontal Lobe (Strategy & Decisions)",  token: "--chart-1" },
+      parietal:   { label: "Parietal Lobe (Systems & Consensus)",  token: "--chart-2" },
+      temporal:   { label: "Temporal Lobe (Stories, Books & Film)",token: "--chart-3" },
+      occipital:  { label: "Occipital Lobe (ML & Prediction)",     token: "--chart-4" },
+      cerebellum: { label: "Cerebellum (Engineering Craft)",       token: "--chart-5" }
+    };
+
+    // 20 topics placed anatomically inside a side-view human brain (facing LEFT: Frontal = left, Occipital = right, Cerebellum = bottom-right)
+    const NODES = [
+      // Frontal Lobe (Left / Front)
+      { id: "poker",      label: "Poker",            full: "Texas Hold'em Poker",       lobe: "frontal",    x: 195, y: 215, tags: ["poker","holdem","cards","bluff","blinds"], summary: "Multiplayer Hold'em with blinds, pot odds, and trained bots." },
+      { id: "gametheory", label: "Game Theory",      full: "Game Theory & Nash Eq.",    lobe: "frontal",    x: 245, y: 155, tags: ["game theory","nash","strategy"], summary: "Strategic interaction when payoffs depend on others' choices." },
+      { id: "imperfect",  label: "Imperfect Info",   full: "Asymmetric Information",    lobe: "frontal",    x: 310, y: 205, tags: ["asymmetry","hidden","information","imperfect"], summary: "Making optimal decisions when you cannot observe hidden state." },
+      { id: "churn",      label: "Churn of Ages",    full: "Churn of Ages",             lobe: "frontal",    x: 215, y: 295, tags: ["churn","samudra","manthan","strategy game"], summary: "Devas & Asuras cooperate to churn, then compete for treasures." },
+      { id: "ev",         label: "Probability / EV", full: "Expected Value & Variance", lobe: "frontal",    x: 315, y: 135, tags: ["probability","ev","odds","variance","math"], summary: "Sizing bets and risks by expected value under uncertainty." },
+
+      // Parietal Lobe (Top / Middle)
+      { id: "raft",       label: "Raft Consensus",   full: "Raft / Quorum Consensus",   lobe: "parietal",   x: 420, y: 120, tags: ["raft","consensus","quorum","630","liveness"], summary: "Randomized timeouts break vote-split symmetry to keep liveness." },
+      { id: "ptp",        label: "PTP Clock Sync",   full: "Precision Time Protocol",   lobe: "parietal",   x: 495, y: 150, tags: ["ptp","clock","sync","time","cisco","ieee"], summary: "Sub-microsecond network sync measuring asymmetric path delay." },
+      { id: "acid",       label: "ACID Events",      full: "Event Splitting & ACID",    lobe: "parietal",   x: 430, y: 200, tags: ["acid","events","idempotent","order","gs"], summary: "Splitting events into atomic, idempotent units for safe replay." },
+      { id: "kafka",      label: "Kafka Streams",    full: "Kafka & Change Streams",    lobe: "parietal",   x: 525, y: 215, tags: ["kafka","mongo","streams","cdc","realtime"], summary: "Near real-time event feeds bridging MongoDB and downstream apps." },
+      { id: "statemach",  label: "State Machines",   full: "Deterministic State Mach.", lobe: "parietal",   x: 380, y: 265, tags: ["state","machine","deterministic","rules"], summary: "Pure (state, command, now) -> (newState, events) transitions." },
+
+      // Temporal Lobe (Lower Middle / Language & Stories)
+      { id: "ddia",       label: "DDIA Book",        full: "Designing Data-Intensive",  lobe: "temporal",   x: 325, y: 315, tags: ["ddia","book","kleppmann","replication"], summary: "Log replication, consistency models, and durable event logs." },
+      { id: "threebody",  label: "Three-Body",       full: "The Three-Body Problem",    lobe: "temporal",   x: 270, y: 355, tags: ["three body","dark forest","sci-fi","book"], summary: "Chains of suspicion turn actors toward preemptive strikes." },
+      { id: "memento",    label: "Memento",          full: "Memento (Film)",            lobe: "temporal",   x: 395, y: 345, tags: ["memento","film","movie","memory","nolan"], summary: "When internal memory resets, your external ledger becomes truth." },
+      { id: "arrival",    label: "Arrival",          full: "Arrival (Film)",            lobe: "temporal",   x: 470, y: 310, tags: ["arrival","film","movie","language","non-zero"], summary: "Shared non-zero-sum framing shifts rivals to cooperation." },
+
+      // Occipital Lobe (Right / Back — Vision, ML & AI)
+      { id: "cricket",    label: "Cricket ML",       full: "IPL Cricket Predictor",     lobe: "occipital",  x: 615, y: 175, tags: ["cricket","ipl","predictor","cricsheet"], summary: "Next-ball outcome probabilities & Monte Carlo match simulation." },
+      { id: "lightgbm",   label: "Neural / ONNX",    full: "LightGBM, PyTorch & ONNX",  lobe: "occipital",  x: 655, y: 240, tags: ["neural","onnx","pytorch","lightgbm","ml","embeddings"], summary: "Player embeddings & fast inference models exported to ONNX." },
+      { id: "agents",     label: "AI Agents",        full: "Local AI Agent Swarms",     lobe: "occipital",  x: 590, y: 275, tags: ["ai","agents","ollama","swarm","pr review","llm"], summary: "PR review swarms, test writers & model eval on local Ollama." },
+
+      // Cerebellum (Bottom-Right — Craft, Security & Infra)
+      { id: "ratchet",    label: "Double Ratchet",   full: "Signal Double Ratchet",     lobe: "cerebellum", x: 545, y: 385, tags: ["ratchet","signal","crypto","encryption","security"], summary: "Forward-secret key rotation for out-of-order encrypted messages." },
+      { id: "caddy",      label: "Caddy / VPS",      full: "Server-Edge & Docker",      lobe: "cerebellum", x: 635, y: 355, tags: ["caddy","vps","docker","infra","edge","https"], summary: "Zero-downtime reverse proxy hosting multiple live apps." },
+      { id: "websockets", label: "WebSockets",       full: "Live Query / WebSockets",   lobe: "cerebellum", x: 485, y: 410, tags: ["websocket","live","realtime","push"], summary: "Pushing live order and game state updates to every client." }
+    ];
+
+    // Weighted synaptic connections with explicit explanation of HOW they connect
+    const EDGES = [
+      // Poker hub
+      { a: "poker",      b: "ev",         w: 0.96, kind: "Math",      how: "Every call, fold, or bluff is weighed against pot odds & expected value." },
+      { a: "poker",      b: "imperfect",  w: 0.94, kind: "Core",      how: "Hidden hole cards force decisions under incomplete information." },
+      { a: "poker",      b: "gametheory", w: 0.92, kind: "Strategy",  how: "Mixed strategies and Nash equilibrium balance bluff frequency." },
+      { a: "poker",      b: "churn",      w: 0.78, kind: "Mechanic",  how: "Escalating blinds/antes inspire anti-turtling timers in Churn of Ages." },
+      { a: "poker",      b: "lightgbm",   w: 0.74, kind: "AI Bots",   how: "Your poker bots use a PyTorch model exported to ONNX for fast play." },
+      { a: "poker",      b: "websockets", w: 0.68, kind: "Delivery",  how: "Live table state pushes turns across two backend servers." },
+      { a: "poker",      b: "raft",       w: 0.72, kind: "Analogy",   how: "Both force liveness: blinds stop stalling, Raft timeouts stop vote splits." },
+
+      // Strategy & Stories cross-links
+      { a: "imperfect",  b: "threebody",  w: 0.88, kind: "Analogy",   how: "Hidden cards parallel Dark Forest chains of suspicion." },
+      { a: "imperfect",  b: "ratchet",    w: 0.70, kind: "Security",  how: "Designing systems where observers see minimal state." },
+      { a: "gametheory", b: "arrival",    w: 0.76, kind: "Concept",   how: "Shifting actors from zero-sum competition to non-zero-sum games." },
+      { a: "churn",      b: "arrival",    w: 0.84, kind: "Theme",     how: "Cooperate first to create value, compete second—like Samudra Manthan." },
+      { a: "churn",      b: "statemach",  w: 0.86, kind: "Arch",      how: "Pure Java rules engine: (state, command, now) → (newState, events)." },
+
+      // Probability & Cricket ML
+      { a: "ev",         b: "cricket",    w: 0.91, kind: "Model",     how: "Ball-by-ball win probability & risk/reward of aggressive overs." },
+      { a: "cricket",    b: "lightgbm",   w: 0.95, kind: "Pipeline",  how: "Cricsheet data feeds LightGBM and neural player embeddings." },
+      { a: "lightgbm",   b: "agents",     w: 0.72, kind: "Eval",      how: "Both benchmark accuracy, false alarms, and latency systematically." },
+
+      // Systems & Time
+      { a: "raft",       b: "ddia",       w: 0.93, kind: "Source",    how: "Log replication and consensus form the backbone of distributed data." },
+      { a: "raft",       b: "ptp",        w: 0.81, kind: "Time",      how: "Logical vs. physical clocks for ordering distributed events." },
+      { a: "ptp",        b: "memento",    w: 0.73, kind: "Analogy",   how: "Untrusted local wall clocks mirror untrusted human memory." },
+      { a: "ptp",        b: "acid",       w: 0.76, kind: "Ordering",  how: "Accurate sequencing ensures deterministic event boundaries." },
+      { a: "acid",       b: "statemach",  w: 0.90, kind: "Arch",      how: "Atomic, idempotent events enable safe state-machine replay." },
+      { a: "acid",       b: "kafka",      w: 0.89, kind: "Infra",     how: "Change streams carry split ACID events downstream reliably." },
+      { a: "acid",       b: "ddia",       w: 0.85, kind: "Source",    how: "Grounded in Kleppmann's event-sourcing & idempotency patterns." },
+      { a: "kafka",      b: "websockets", w: 0.84, kind: "Flow",      how: "Streams feed live query servers pushing updates to users." },
+      { a: "ddia",       b: "memento",    w: 0.79, kind: "Analogy",   how: "Tamper-evident external ledgers (Polaroids) vs. immutable logs." },
+
+      // Craft & Infra
+      { a: "agents",     b: "statemach",  w: 0.71, kind: "Loop",      how: "Test-writer & upgrader agents loop through build/fix states." },
+      { a: "agents",     b: "caddy",      w: 0.62, kind: "Hosting",   how: "Packaging local/private services neatly into your VPS ecosystem." },
+      { a: "websockets", b: "caddy",      w: 0.80, kind: "Edge",      how: "Caddy reverse-proxies HTTPS & WebSocket upgrades to each app." },
+      { a: "ratchet",    b: "memento",    w: 0.66, kind: "State",     how: "Strict chain-key progression prevents out-of-order replay tampering." }
+    ];
+
+    const RECALL_QUESTIONS = [
+      { prompt: "You're playing Poker and think of how to prevent players from stalling forever. Which systems neuron should fire?", answer: "raft", hint: "Look in the Parietal lobe (top)." },
+      { prompt: "A note about 'untrusted local memory' in Memento triggers which networking/time protocol you built on at Cisco?", answer: "ptp", hint: "Check the Parietal lobe for clocks." },
+      { prompt: "Which Temporal lobe movie connects directly to Churn of Ages' cooperate-then-compete theme?", answer: "arrival", hint: "Non-zero-sum communication." },
+      { prompt: "Which Occipital lobe model shares the exact same Expected Value roots as Poker?", answer: "cricket", hint: "Ball-by-ball probabilities." }
+    ];
+
+    // State
+    let mode = "trigger"; // trigger | recall
+    let originId = "poker";
+    let hopMap = new Map(); // id -> { hop, viaEdge, viaNode, arrivalMs, weight }
+    let waveStart = performance.now();
+    let hoveredId = null;
+    let recallIdx = 0;
+    let recallResult = null;
+    let streak = 0;
+
+    // Logical canvas coordinate system
+    const VW = 860, VH = 520;
+    const canvas = document.getElementById("brain-canvas");
+    const ctx = canvas.getContext("2d");
+
+    function getCSS(varName) {
+      return getComputedStyle(document.documentElement).getPropertyValue(varName).trim() || "#888";
+    }
+
+    // BFS 2-hop neural cascade from originId
+    function computeCascade(startId) {
+      hopMap = new Map();
+      hopMap.set(startId, { hop: 0, viaEdge: null, viaNode: null, arrivalMs: 0, weight: 1 });
+
+      // Hop 1
+      const hop1Edges = EDGES.filter(e => e.a === startId || e.b === startId);
+      hop1Edges.sort((x, y) => y.w - x.w);
+      hop1Edges.forEach((e, idx) => {
+        const nextId = e.a === startId ? e.b : e.a;
+        if (!hopMap.has(nextId)) {
+          hopMap.set(nextId, { hop: 1, viaEdge: e, viaNode: startId, arrivalMs: 380 + idx * 90, weight: e.w });
+        }
+      });
+
+      // Hop 2 (limit to strongest 6 secondary echoes so the brain reads clearly)
+      const hop1Ids = [...hopMap.entries()].filter(([, v]) => v.hop === 1).map(([k]) => k);
+      const candidates = [];
+      hop1Ids.forEach(h1 => {
+        EDGES.forEach(e => {
+          if (e.a === h1 || e.b === h1) {
+            const nextId = e.a === h1 ? e.b : e.a;
+            if (!hopMap.has(nextId)) {
+              const parent = hopMap.get(h1);
+              candidates.push({ nextId, edge: e, fromId: h1, score: e.w * parent.weight, arrivalMs: parent.arrivalMs + 520 });
+            }
+          }
+        });
+      });
+      candidates.sort((x, y) => y.score - x.score);
+      let added = 0;
+      for (const c of candidates) {
+        if (!hopMap.has(c.nextId) && added < 7) {
+          hopMap.set(c.nextId, { hop: 2, viaEdge: c.edge, viaNode: c.fromId, arrivalMs: c.arrivalMs + added * 60, weight: c.score });
+          added++;
+        }
+      }
+    }
+
+    function triggerTopic(id) {
+      if (!NODES.find(n => n.id === id)) return;
+      originId = id;
+      computeCascade(id);
+      waveStart = performance.now();
+      const node = NODES.find(n => n.id === id);
+      document.getElementById("status-readout").textContent = `Firing: ${node.label}`;
+      renderSidePanel();
+    }
+
+    // Draw an anatomically recognizable side-view human brain silhouette (facing LEFT)
+    function drawBrainSilhouette(isLight) {
+      const borderCol = getCSS("--border");
+      const cardCol = getCSS("--background");
+      const mutedCol = getCSS("--muted-foreground");
+
+      ctx.save();
+      ctx.translate(0, -10);
+
+      // Subtle Brainstem
+      ctx.beginPath();
+      ctx.moveTo(455, 385);
+      ctx.quadraticCurveTo(465, 445, 480, 495);
+      ctx.lineTo(525, 490);
+      ctx.quadraticCurveTo(510, 430, 515, 378);
+      ctx.closePath();
+      ctx.fillStyle = isLight ? "rgba(100,116,139,0.10)" : "rgba(148,163,184,0.08)";
+      ctx.fill();
+      ctx.strokeStyle = borderCol;
+      ctx.lineWidth = 1.6;
+      ctx.stroke();
+
+      // Cerebellum (bottom-right) with folia ridges
+      ctx.beginPath();
+      ctx.moveTo(500, 355);
+      ctx.bezierCurveTo(510, 435, 620, 455, 680, 395);
+      ctx.bezierCurveTo(705, 370, 695, 325, 650, 320);
+      ctx.bezierCurveTo(600, 315, 535, 325, 500, 355);
+      ctx.closePath();
+      ctx.fillStyle = isLight ? "rgba(100,116,139,0.11)" : "rgba(148,163,184,0.09)";
+      ctx.fill();
+      ctx.strokeStyle = borderCol;
+      ctx.lineWidth = 1.8;
+      ctx.stroke();
+
+      // Cerebellum horizontal folia lines
+      ctx.strokeStyle = mutedCol;
+      ctx.globalAlpha = 0.22;
+      ctx.lineWidth = 1;
+      for (let i = 0; i < 5; i++) {
+        ctx.beginPath();
+        ctx.moveTo(525 + i * 8, 355 + i * 14);
+        ctx.quadraticCurveTo(600, 370 + i * 11, 675 - i * 10, 352 + i * 13);
+        ctx.stroke();
+      }
+      ctx.globalAlpha = 1;
+
+      // Main Cerebral Cortex silhouette (side profile facing left)
+      ctx.beginPath();
+      ctx.moveTo(155, 290);
+      // Frontal curve (up & left)
+      ctx.bezierCurveTo(125, 240, 145, 165, 205, 130);
+      // Frontal -> Parietal top
+      ctx.bezierCurveTo(255, 95, 330, 75, 420, 72);
+      // Parietal -> Occipital top-back
+      ctx.bezierCurveTo(520, 70, 610, 95, 670, 150);
+      // Occipital rear bulge
+      ctx.bezierCurveTo(725, 200, 728, 285, 675, 322);
+      // Underside into temporal notch
+      ctx.bezierCurveTo(620, 345, 540, 335, 495, 355);
+      // Temporal lobe lower curve
+      ctx.bezierCurveTo(445, 395, 335, 405, 255, 375);
+      // Base of frontal lobe
+      ctx.bezierCurveTo(195, 355, 175, 325, 155, 290);
+      ctx.closePath();
+
+      ctx.fillStyle = isLight ? "rgba(15,23,42,0.03)" : "rgba(255,255,255,0.03)";
+      ctx.fill();
+      ctx.strokeStyle = borderCol;
+      ctx.lineWidth = 2.2;
+      ctx.stroke();
+
+      // Subtle cortical folds (sulci / gyri curves)
+      ctx.strokeStyle = mutedCol;
+      ctx.globalAlpha = isLight ? 0.22 : 0.16;
+      ctx.lineWidth = 1.4;
+      const folds = [
+        [200, 185, 250, 140, 305, 180], // Frontal fold
+        [250, 260, 315, 245, 370, 215], // Lateral sulcus
+        [375, 110, 395, 175, 360, 240], // Central sulcus hint
+        [455, 105, 495, 165, 545, 140], // Parietal fold
+        [565, 160, 615, 215, 580, 270], // Parieto-occipital hint
+        [255, 325, 335, 345, 430, 320]  // Temporal fold
+      ];
+      folds.forEach(([x1, y1, cx, cy, x2, y2]) => {
+        ctx.beginPath();
+        ctx.moveTo(x1, y1);
+        ctx.quadraticCurveTo(cx, cy, x2, y2);
+        ctx.stroke();
+      });
+
+      // Soft glowing regional halos when nodes inside a lobe are firing
+      const now = performance.now() - waveStart;
+      NODES.forEach(n => {
+        const info = hopMap.get(n.id);
+        if (!info || mode === "recall") return;
+        if (now >= info.arrivalMs) {
+          const lobeColor = getCSS(LOBES[n.lobe].token);
+          const intensity = info.hop === 0 ? 0.20 : info.hop === 1 ? 0.11 : 0.06;
+          const rad = info.hop === 0 ? 90 : 62;
+          const grad = ctx.createRadialGradient(n.x, n.y, 6, n.x, n.y, rad);
+          grad.addColorStop(0, hexToRgba(lobeColor, intensity));
+          grad.addColorStop(1, "rgba(0,0,0,0)");
+          ctx.fillStyle = grad;
+          ctx.beginPath();
+          ctx.arc(n.x, n.y, rad, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      });
+
+      ctx.restore();
+    }
+
+    // Helper: accept hex or rgb(...) from CSS vars
+    function hexToRgba(color, alpha) {
+      if (color.startsWith("rgb")) {
+        const nums = color.match(/\d+/g);
+        if (nums && nums.length >= 3) return `rgba(${nums[0]}, ${nums[1]}, ${nums[2]}, ${alpha})`;
+      }
+      let c = color.replace("#", "");
+      if (c.length === 3) c = c.split("").map(ch => ch + ch).join("");
+      const num = parseInt(c, 16);
+      if (isNaN(num)) return `rgba(99, 102, 241, ${alpha})`;
+      return `rgba(${(num >> 16) & 255}, ${(num >> 8) & 255}, ${num & 255}, ${alpha})`;
+    }
+
+    function getEdgeControl(a, b) {
+      const mx = (a.x + b.x) / 2;
+      const my = (a.y + b.y) / 2;
+      const dx = b.x - a.x;
+      const dy = b.y - a.y;
+      return { cx: mx - dy * 0.12, cy: my + dx * 0.12 };
+    }
+
+    function drawQuadraticPoint(a, c, b, t) {
+      const mt = 1 - t;
+      return {
+        x: mt * mt * a.x + 2 * mt * t * c.cx + t * t * b.x,
+        y: mt * mt * a.y + 2 * mt * t * c.cy + t * t * b.y
+      };
+    }
+
+    function renderFrame() {
+      const dpr = window.devicePixelRatio || 1;
+      const rect = canvas.getBoundingClientRect();
+      if (rect.width === 0 || rect.height === 0) {
+        requestAnimationFrame(renderFrame);
+        return;
+      }
+      if (canvas.width !== Math.round(rect.width * dpr) || canvas.height !== Math.round(rect.height * dpr)) {
+        canvas.width = Math.round(rect.width * dpr);
+        canvas.height = Math.round(rect.height * dpr);
+      }
+
+      ctx.save();
+      ctx.scale(dpr, dpr);
+      ctx.clearRect(0, 0, rect.width, rect.height);
+
+      // Fit logical 860x520 into canvas preserving aspect ratio
+      const scale = Math.min(rect.width / VW, rect.height / VH);
+      const ox = (rect.width - VW * scale) / 2;
+      const oy = (rect.height - VH * scale) / 2;
+      ctx.translate(ox, oy);
+      ctx.scale(scale, scale);
+
+      const isLight = document.documentElement.classList.contains("light");
+      const borderCol = getCSS("--border");
+      const fgCol = getCSS("--foreground");
+      const mutedCol = getCSS("--muted-foreground");
+      const primaryCol = getCSS("--primary");
+      const now = performance.now() - waveStart;
+
+      // 1. Brain Silhouette
+      drawBrainSilhouette(isLight);
+
+      // 2. Synaptic Axons (Edges)
+      EDGES.forEach(e => {
+        const a = NODES.find(n => n.id === e.a);
+        const b = NODES.find(n => n.id === e.b);
+        const c = getEdgeControl(a, b);
+
+        // Is this edge part of the active firing tree?
+        const infoA = hopMap.get(e.a);
+        const infoB = hopMap.get(e.b);
+        const isActiveEdge = mode === "trigger" &&
+          ((infoB && infoB.viaEdge === e) || (infoA && infoA.viaEdge === e));
+
+        ctx.beginPath();
+        ctx.moveTo(a.x, a.y - 10);
+        ctx.quadraticCurveTo(c.cx, c.cy - 10, b.x, b.y - 10);
+
+        if (isActiveEdge) {
+          const targetInfo = (infoB && infoB.viaEdge === e) ? infoB : infoA;
+          const startNode = (infoB && infoB.viaEdge === e) ? a : b;
+          const endNode   = (infoB && infoB.viaEdge === e) ? b : a;
+          const parentArrival = targetInfo.hop === 1 ? 0 : (hopMap.get(targetInfo.viaNode)?.arrivalMs || 0);
+          const progress = Math.max(0, Math.min(1, (now - parentArrival) / Math.max(220, targetInfo.arrivalMs - parentArrival)));
+
+          ctx.strokeStyle = hexToRgba(targetInfo.hop === 1 ? primaryCol : getCSS(LOBES[endNode.lobe].token), 0.25 + progress * 0.65);
+          ctx.lineWidth = targetInfo.hop === 1 ? 2.6 : 1.9;
+          ctx.stroke();
+
+          // Traveling Action-Potential Impulse Pulse
+          const pulseT = (progress < 1) ? progress : ((now / 1500 + e.w) % 1);
+          const pt = drawQuadraticPoint(
+            { x: startNode.x, y: startNode.y - 10 },
+            { x: c.cx, y: c.cy - 10 },
+            { x: endNode.x, y: endNode.y - 10 },
+            pulseT
+          );
+          const glow = ctx.createRadialGradient(pt.x, pt.y, 1, pt.x, pt.y, 9);
+          glow.addColorStop(0, targetInfo.hop === 1 ? primaryCol : getCSS(LOBES[endNode.lobe].token));
+          glow.addColorStop(1, "rgba(0,0,0,0)");
+          ctx.fillStyle = glow;
+          ctx.beginPath();
+          ctx.arc(pt.x, pt.y, 9, 0, Math.PI * 2);
+          ctx.fill();
+        } else {
+          ctx.strokeStyle = hexToRgba(borderCol, mode === "recall" ? 0.45 : 0.32);
+          ctx.lineWidth = 1;
+          ctx.stroke();
+        }
+      });
+
+      // 3. Neurons (Nodes)
+      NODES.forEach(n => {
+        const y = n.y - 10;
+        const lobeCol = getCSS(LOBES[n.lobe].token);
+        const info = hopMap.get(n.id);
+        const isLit = mode === "trigger" && info && now >= info.arrivalMs;
+        const isOrigin = mode === "trigger" && n.id === originId;
+        const isHovered = n.id === hoveredId;
+
+        let r = 6.5;
+        if (isOrigin) r = 10.5;
+        else if (isLit && info.hop === 1) r = 8.5;
+        else if (isLit && info.hop === 2) r = 7;
+        if (isHovered) r += 2;
+
+        // Expanding ripple on origin & newly arrived neurons
+        if (isOrigin) {
+          const ringP = (now % 2000) / 2000;
+          ctx.beginPath();
+          ctx.arc(n.x, y, r + ringP * 18, 0, Math.PI * 2);
+          ctx.strokeStyle = hexToRgba(lobeCol, (1 - ringP) * 0.55);
+          ctx.lineWidth = 1.6;
+          ctx.stroke();
+        } else if (isLit && now - info.arrivalMs < 700) {
+          const ringP = (now - info.arrivalMs) / 700;
+          ctx.beginPath();
+          ctx.arc(n.x, y, r + ringP * 14, 0, Math.PI * 2);
+          ctx.strokeStyle = hexToRgba(lobeCol, (1 - ringP) * 0.65);
+          ctx.lineWidth = 1.5;
+          ctx.stroke();
+        }
+
+        // Core neuron dot
+        ctx.beginPath();
+        ctx.arc(n.x, y, r, 0, Math.PI * 2);
+        if (mode === "recall") {
+          ctx.fillStyle = isHovered ? primaryCol : lobeCol;
+          ctx.globalAlpha = isHovered ? 1 : 0.72;
+        } else if (isOrigin || isLit) {
+          ctx.fillStyle = lobeCol;
+          ctx.globalAlpha = info.hop === 2 ? 0.88 : 1;
+        } else {
+          ctx.fillStyle = mutedCol;
+          ctx.globalAlpha = 0.28;
+        }
+        ctx.fill();
+        ctx.globalAlpha = 1;
+
+        // White/theme ring for clarity
+        if (isOrigin || isHovered) {
+          ctx.strokeStyle = fgCol;
+          ctx.lineWidth = 2;
+          ctx.stroke();
+        }
+
+        // Label
+        ctx.font = `${isOrigin || (isLit && info.hop === 1) ? "600" : "500"} 12px system-ui, -apple-system, sans-serif`;
+        ctx.textAlign = "center";
+        ctx.fillStyle = (mode === "recall" || isOrigin || isLit || isHovered) ? fgCol : mutedCol;
+        ctx.globalAlpha = (mode === "recall" || isOrigin || isLit || isHovered) ? (isLit && info?.hop === 2 ? 0.85 : 1) : 0.42;
+        ctx.fillText(n.label, n.x, y - r - 6);
+        ctx.globalAlpha = 1;
+      });
+
+      ctx.restore();
+      requestAnimationFrame(renderFrame);
+    }
+
+    // Pointer hit-testing
+    function hitTest(clientX, clientY) {
+      const rect = canvas.getBoundingClientRect();
+      const scale = Math.min(rect.width / VW, rect.height / VH);
+      const ox = (rect.width - VW * scale) / 2;
+      const oy = (rect.height - VH * scale) / 2;
+      const lx = (clientX - rect.left - ox) / scale;
+      const ly = (clientY - rect.top - oy) / scale + 10;
+
+      let best = null, bestD = 24;
+      NODES.forEach(n => {
+        const d = Math.hypot(n.x - lx, n.y - ly);
+        if (d < bestD) { bestD = d; best = n; }
+      });
+      return best;
+    }
+
+    const tooltip = document.getElementById("node-tooltip");
+    canvas.addEventListener("mousemove", (e) => {
+      const hit = hitTest(e.clientX, e.clientY);
+      hoveredId = hit ? hit.id : null;
+      if (hit) {
+        const rect = canvas.getBoundingClientRect();
+        tooltip.classList.remove("hidden");
+        tooltip.style.left = `${Math.min(rect.width - 210, Math.max(8, e.clientX - rect.left + 12))}px`;
+        tooltip.style.top  = `${Math.max(8, e.clientY - rect.top - 10)}px`;
+        tooltip.innerHTML = `<div class="font-semibold">${hit.full}</div><div class="text-[var(--muted-foreground)] mt-0.5">${hit.summary}</div>`;
+      } else {
+        tooltip.classList.add("hidden");
+      }
+    });
+    canvas.addEventListener("mouseleave", () => {
+      hoveredId = null;
+      tooltip.classList.add("hidden");
+    });
+
+    canvas.addEventListener("click", (e) => {
+      const hit = hitTest(e.clientX, e.clientY);
+      if (!hit) return;
+      if (mode === "recall") {
+        handleRecallGuess(hit.id);
+      } else {
+        triggerTopic(hit.id);
+      }
+    });
+
+    function handleRecallGuess(id) {
+      const q = RECALL_QUESTIONS[recallIdx];
+      const guessed = NODES.find(n => n.id === id);
+      if (id === q.answer) {
+        streak++;
+        recallResult = { ok: true, msg: `Correct! ${guessed.full} fired right on cue. Switching to live wave…` };
+        originId = id;
+        computeCascade(id);
+        waveStart = performance.now();
+      } else {
+        streak = 0;
+        recallResult = { ok: false, msg: `Not ${guessed.label}. ${q.hint}` };
+      }
+      renderSidePanel();
+    }
+
+    function nextRecall() {
+      recallIdx = (recallIdx + 1) % RECALL_QUESTIONS.length;
+      recallResult = null;
+      renderSidePanel();
+    }
+
+    // Right panel rendering
+    function renderSidePanel() {
+      const panel = document.getElementById("side-panel");
+
+      if (mode === "recall") {
+        const q = RECALL_QUESTIONS[recallIdx];
+        panel.innerHTML = `
+          <div class="flex items-center justify-between pb-3 border-b border-[var(--border)]">
+            <div>
+              <div class="text-xs text-[var(--muted-foreground)]">ACTIVE RECALL MODE</div>
+              <h2 class="text-base font-semibold">Fire the Right Neuron</h2>
+            </div>
+            <span class="text-xs font-mono px-2.5 py-1 rounded-full border border-[var(--border)] bg-[var(--background)]">
+              Streak: ${streak}
+            </span>
+          </div>
+          <div class="rounded-xl border border-[var(--border)] bg-[var(--background)] p-4 space-y-2">
+            <div class="text-xs text-[var(--muted-foreground)]">CHALLENGE ${recallIdx + 1} / ${RECALL_QUESTIONS.length}</div>
+            <p class="text-sm font-medium leading-relaxed">${q.prompt}</p>
+            <p class="text-xs text-[var(--muted-foreground)]">Hint: ${q.hint}</p>
+          </div>
+          ${recallResult ? `
+            <div class="rounded-lg border p-3 text-xs ${
+              recallResult.ok
+                ? "border-[var(--success)]/60 bg-[var(--success)]/10 text-[var(--foreground)]"
+                : "border-[var(--error)]/60 bg-[var(--error)]/10 text-[var(--foreground)]"
+            }">${recallResult.msg}</div>
+          ` : `<p class="text-xs text-[var(--muted-foreground)]">Click the matching neuron inside the brain to answer.</p>`}
+          <button onclick="nextRecall()" class="w-full py-2 rounded-lg border border-[var(--border)] bg-[var(--background)] hover:border-[var(--primary)] text-xs font-medium">
+            Next Recall Prompt →
+          </button>
+        `;
+        return;
+      }
+
+      // Trigger Wave Inspector
+      const origin = NODES.find(n => n.id === originId);
+      const hop1 = [...hopMap.entries()].filter(([, v]) => v.hop === 1).map(([id, v]) => ({ node: NODES.find(n => n.id === id), ...v }));
+      const hop2 = [...hopMap.entries()].filter(([, v]) => v.hop === 2).map(([id, v]) => ({ node: NODES.find(n => n.id === id), ...v }));
+
+      panel.innerHTML = `
+        <div class="pb-3 border-b border-[var(--border)]">
+          <div class="text-xs text-[var(--muted-foreground)] flex items-center gap-1.5 mb-1">
+            <span class="w-2 h-2 rounded-full" style="background:var(${LOBES[origin.lobe].token})"></span>
+            ${LOBES[origin.lobe].label}
+          </div>
+          <h2 class="text-base font-semibold">${origin.full}</h2>
+          <p class="text-xs text-[var(--muted-foreground)] mt-1 leading-relaxed">${origin.summary}</p>
+        </div>
+
+        <div class="space-y-2">
+          <div class="flex items-center justify-between text-xs">
+            <span class="font-semibold text-[var(--foreground)]">Direct Triggers · Hop 1 (${hop1.length})</span>
+            <span class="text-[var(--muted-foreground)]">Strength</span>
+          </div>
+          <div class="space-y-2">
+            ${hop1.map(h => `
+              <button onclick="triggerTopic('${h.node.id}')" class="trace-item w-full text-left rounded-lg border border-[var(--border)] bg-[var(--background)] p-2.5 hover:border-[var(--primary)] transition-colors space-y-1">
+                <div class="flex items-center justify-between text-xs gap-2">
+                  <span class="font-semibold flex items-center gap-1.5 truncate">
+                    <span class="w-2 h-2 rounded-full shrink-0" style="background:var(${LOBES[h.node.lobe].token})"></span>
+                    ${h.node.full}
+                  </span>
+                  <span class="font-mono text-[var(--muted-foreground)] shrink-0">${Math.round(h.weight * 100)}%</span>
+                </div>
+                <div class="text-xs text-[var(--muted-foreground)] leading-snug">
+                  <span class="text-[var(--foreground)] font-medium">${h.viaEdge.kind}:</span> ${h.viaEdge.how}
+                </div>
+              </button>
+            `).join("")}
+          </div>
+        </div>
+
+        <div class="space-y-2 pt-1">
+          <div class="text-xs font-semibold text-[var(--foreground)]">Secondary Echoes · Hop 2 (${hop2.length})</div>
+          <div class="space-y-1.5">
+            ${hop2.map(h => {
+              const via = NODES.find(n => n.id === h.viaNode);
+              return `
+                <button onclick="triggerTopic('${h.node.id}')" class="trace-item w-full text-left rounded-lg border border-[var(--border)] bg-[var(--background)]/70 px-2.5 py-2 hover:border-[var(--primary)] transition-colors">
+                  <div class="flex items-center justify-between text-xs">
+                    <span class="font-medium">${h.node.label}</span>
+                    <span class="text-[var(--muted-foreground)] font-mono">via ${via.label}</span>
+                  </div>
+                  <div class="text-[11px] text-[var(--muted-foreground)] mt-0.5 leading-snug">${h.viaEdge.how}</div>
+                </button>
+              `;
+            }).join("")}
+          </div>
+        </div>
+      `;
+    }
+
+    // Natural language topic matching
+    document.getElementById("trigger-form").addEventListener("submit", (e) => {
+      e.preventDefault();
+      const q = document.getElementById("topic-input").value.trim().toLowerCase();
+      if (!q) return;
+      const match = NODES.find(n =>
+        n.id === q ||
+        n.label.toLowerCase().includes(q) ||
+        n.full.toLowerCase().includes(q) ||
+        n.tags.some(t => q.includes(t) || t.includes(q))
+      );
+      if (match) {
+        if (mode !== "trigger") setMode("trigger");
+        triggerTopic(match.id);
+      } else {
+        document.getElementById("status-readout").textContent = `No neuron matched "${q}"`;
+      }
+    });
+
+    document.querySelectorAll(".quick-chip").forEach(btn => {
+      btn.onclick = () => {
+        const key = btn.dataset.fire;
+        document.getElementById("topic-input").value = btn.textContent;
+        if (mode !== "trigger") setMode("trigger");
+        triggerTopic(key);
+      };
+    });
+
+    document.getElementById("replay-wave").onclick = () => {
+      waveStart = performance.now();
+    };
+
+    function setMode(m) {
+      mode = m;
+      recallResult = null;
+      document.getElementById("btn-mode-trigger").className =
+        `px-3 py-1.5 rounded-md font-medium transition-colors ${m === "trigger" ? "bg-[var(--primary)] text-[var(--primary-foreground)]" : "text-[var(--muted-foreground)] hover:text-[var(--foreground)]"}`;
+      document.getElementById("btn-mode-recall").className =
+        `px-3 py-1.5 rounded-md font-medium transition-colors ${m === "recall" ? "bg-[var(--primary)] text-[var(--primary-foreground)]" : "text-[var(--muted-foreground)] hover:text-[var(--foreground)]"}`;
+      document.getElementById("status-readout").textContent =
+        m === "recall" ? "Recall Mode: click the right neuron" : `Firing: ${NODES.find(n => n.id === originId).label}`;
+      renderSidePanel();
+    }
+
+    document.getElementById("btn-mode-trigger").onclick = () => setMode("trigger");
+    document.getElementById("btn-mode-recall").onclick = () => setMode("recall");
+
+    window.addEventListener("themechange", () => {});
+
+    // Boot with Poker firing wave
+    triggerTopic("poker");
+    requestAnimationFrame(renderFrame);
+  </script>
+</body>
+</html>
