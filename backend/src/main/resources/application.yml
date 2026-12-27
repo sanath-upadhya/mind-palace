@@ -1,11 +1,20 @@
 spring:
   application:
     name: mind-palace-backend
+  datasource:
+    url: ${SPRING_DATASOURCE_URL:jdbc:postgresql://localhost:5432/mindpalace}
+    username: ${SPRING_DATASOURCE_USERNAME:mindpalace}
+    password: ${SPRING_DATASOURCE_PASSWORD:mindpalace}
+  flyway:
+    enabled: true
+    locations: classpath:db/migration
 
 server:
   port: ${PORT:8080}
 
 mindpalace:
+  seed:
+    enabled: ${MINDPALACE_SEED_ENABLED:true}
   ai:
     # Unified default provider: precomputed | ollama | api
     provider: ${AI_PROVIDER:precomputed}
