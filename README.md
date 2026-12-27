@@ -19,6 +19,33 @@ Browsing the brain, firing cascades, and running **Recall Challenge** mode only 
 - A lightweight **API** call on capture
 - Pre-computed / seeded data during early development
 
+## Local Development (PostgreSQL + pgvector)
+1. Start local PostgreSQL 16 with `pgvector`:
+   ```bash
+   docker compose up -d
+   ```
+2. Run the Spring Boot backend (applies Flyway migrations and seeds the initial brain graph on an empty DB):
+   ```bash
+   cd backend
+   mvn spring-boot:run
+   ```
+3. Run all unit and PostgreSQL/`pgvector` Testcontainers integration tests:
+   ```bash
+   cd backend
+   mvn -B -ntp verify
+   ```
+
+See [`.env.example`](.env.example) for database and AI provider environment variables (`AI_PROVIDER`, `EMBEDDING_PROVIDER`, `THREADER_PROVIDER`).
+
+### Core Backend Endpoints
+- `GET /api/health` — liveness check
+- `GET /api/brain?publishedOnly=false` — full graph snapshot (`neurons` + `synapses`)
+- `GET /api/brain/fire?topic=poker` — 2-hop firing cascade
+- `GET /api/brain/ai-config` — active AI provider modes (no secrets)
+- `GET/POST /api/neurons`, `GET/PATCH/DELETE /api/neurons/{id}` — neuron CRUD
+- `GET/POST/DELETE /api/synapses` — manual undirected synapse wiring
+- `GET /api/recall/next`, `POST /api/recall/answer`, `GET /api/recall/stats`, `GET/POST/DELETE /api/recall/prompts` — Active Recall with spaced-repetition mastery & streak tracking
+
 ## Workflow & Branch Protection
 `main` is protected:
 - **No direct pushes** to `main` (all changes go through a pull request).

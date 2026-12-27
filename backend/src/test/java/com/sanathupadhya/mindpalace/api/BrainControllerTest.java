@@ -1,21 +1,27 @@
 package com.sanathupadhya.mindpalace.api;
 
+import static org.hamcrest.Matchers.hasItem;
+import static org.hamcrest.Matchers.not;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import com.sanathupadhya.mindpalace.AbstractPostgresIntegrationTest;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.MediaType;
-import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.transaction.annotation.Transactional;
 
 @SpringBootTest
 @AutoConfigureMockMvc
-class BrainControllerTest {
+@Transactional
+class BrainControllerTest extends AbstractPostgresIntegrationTest {
 
     @Autowired
     private MockMvc mockMvc;
@@ -44,6 +50,17 @@ class BrainControllerTest {
     }
 
     @Test
+    void brainSnapshotPublishedOnlyFiltersUnpublishedNeuronsAndEdges() throws Exception {
+        // Seed data has 3 unpublished neurons: acid, kafka, threebody -> 17 published neurons
+        mockMvc.perform(get("/api/brain").param("publishedOnly", "true"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.neurons.length()").value(17))
+                .andExpect(jsonPath("$.neurons[*].id", not(hasItem("acid"))))
+                .andExpect(jsonPath("$.neurons[*].id", not(hasItem("kafka"))))
+                .andExpect(jsonPath("$.neurons[*].id", not(hasItem("threebody"))));
+    }
+
+    @Test
     void fireTopicPokerReturnsCascade() throws Exception {
         mockMvc.perform(get("/api/brain/fire").param("topic", "poker"))
                 .andExpect(status().isOk())
@@ -59,9 +76,24 @@ class BrainControllerTest {
     }
 
     @Test
-    @DirtiesContext
-    void createNeuronAddsManualNodeInPrecomputedMode() throws Exception {
-        String body = """
+    void listAndGetNeuronsSupportFilteringAnd404() throws Exception {
+        mockMvc.perform(get("/api/neurons").param("lobe", "FRONTAL"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(5));
+
+        mockMvc.perform(get("/api/neurons/poker"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.id").value("poker"))
+                .andExpect(jsonPath("$.lobe").value("FRONTAL"));
+
+        mockMvc.perform(get("/api/neurons/does-not-exist"))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.status").value(404));
+    }
+
+    @Test
+    void createPatchAndDeleteNeuronFullLifecycle() throws Exception {
+        String createBody = """
                 {
                   "label": "Tail at Scale",
                   "title": "The Tail at Scale (Jeff Dean)",
@@ -75,10 +107,158 @@ class BrainControllerTest {
 
         mockMvc.perform(post("/api/neurons")
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content(body))
+                        .content(createBody))
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.id").value("tail-at-scale"))
                 .andExpect(jsonPath("$.lobe").value("PARIETAL"))
+                .andExpect(jsonPath("$.published").value(false))
                 .andExpect(jsonPath("$.enrichmentStatus").value("MANUAL"));
+
+        String patchBody = """
+                {
+                  "summary": "Hedged requests, tied requests, and canarying tame tail latency.",
+                  "published": true,
+                  "x": 465.5,
+                  "y": 182.0,
+                  "tags": ["latency", "p99", "hedging"]
+                }
+                """;
+
+        mockMvc.perform(patch("/api/neurons/tail-at-scale")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(patchBody))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.id").value("tail-at-scale"))
+                .andExpect(jsonPath("$.label").value("Tail at Scale"))
+                .andExpect(jsonPath("$.published").value(true))
+                .andExpect(jsonPath("$.x").value(465.5))
+                .andExpect(jsonPath("$.y").value(182.0))
+                .andExpect(jsonPath("$.tags[2]").value("hedging"));
+
+        // Wire a manual synapse to the new neuron, then verify DELETE cascades cleanly
+        String synapseBody = """
+                {
+                  "sourceId": "tail-at-scale",
+                  "targetId": "raft",
+                  "weight": 0.88,
+                  "kind": "Systems",
+                  "explanation": "Both tame distributed tail behavior under partial failures."
+                }
+                """;
+
+        mockMvc.perform(post("/api/synapses")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(synapseBody))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.sourceId").value("tail-at-scale"))
+                .andExpect(jsonPath("$.targetId").value("raft"));
+
+        mockMvc.perform(delete("/api/neurons/tail-at-scale"))
+                .andExpect(status().isNoContent());
+
+        mockMvc.perform(get("/api/neurons/tail-at-scale"))
+                .andExpect(status().isNotFound());
+
+        mockMvc.perform(delete("/api/neurons/tail-at-scale"))
+                .andExpect(status().isNotFound());
+
+        // Cascaded synapse should no longer appear on raft
+        mockMvc.perform(get("/api/synapses").param("neuronId", "raft"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[*].sourceId", not(hasItem("tail-at-scale"))));
+    }
+
+    @Test
+    void patchNeuronRejectsBlankLabelAndMissingNeuron() throws Exception {
+        mockMvc.perform(patch("/api/neurons/poker")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"label\": \"   \"}"))
+                .andExpect(status().isBadRequest());
+
+        mockMvc.perform(patch("/api/neurons/unknown-id")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"published\": true}"))
+                .andExpect(status().isNotFound());
+    }
+
+    @Test
+    void manualSynapseWiringValidatesEndpointsDuplicatesAndDeletesUndirected() throws Exception {
+        // poker and caddy are not directly wired in SeedBrainData
+        String body = """
+                {
+                  "sourceId": "poker",
+                  "targetId": "caddy",
+                  "weight": 0.65,
+                  "kind": "Hosting",
+                  "explanation": "Poker server sits behind Caddy reverse proxy on the VPS."
+                }
+                """;
+
+        mockMvc.perform(post("/api/synapses")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.sourceId").value("poker"))
+                .andExpect(jsonPath("$.targetId").value("caddy"))
+                .andExpect(jsonPath("$.weight").value(0.65));
+
+        // Duplicate in reversed direction must be rejected with 409 Conflict
+        String reversedBody = """
+                {
+                  "sourceId": "caddy",
+                  "targetId": "poker",
+                  "weight": 0.70,
+                  "kind": "Hosting",
+                  "explanation": "Duplicate undirected link."
+                }
+                """;
+
+        mockMvc.perform(post("/api/synapses")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(reversedBody))
+                .andExpect(status().isConflict());
+
+        // Self-loop rejected with 400 Bad Request
+        String selfLoop = """
+                {
+                  "sourceId": "poker",
+                  "targetId": "poker",
+                  "weight": 0.5,
+                  "kind": "Self",
+                  "explanation": "Invalid self loop."
+                }
+                """;
+
+        mockMvc.perform(post("/api/synapses")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(selfLoop))
+                .andExpect(status().isBadRequest());
+
+        // Unknown neuron rejected with 404 Not Found
+        String missingTarget = """
+                {
+                  "sourceId": "poker",
+                  "targetId": "ghost-node",
+                  "weight": 0.5,
+                  "kind": "Ghost",
+                  "explanation": "Missing target."
+                }
+                """;
+
+        mockMvc.perform(post("/api/synapses")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(missingTarget))
+                .andExpect(status().isNotFound());
+
+        // Delete using reversed endpoints works (undirected)
+        mockMvc.perform(delete("/api/synapses")
+                        .param("sourceId", "caddy")
+                        .param("targetId", "poker"))
+                .andExpect(status().isNoContent());
+
+        mockMvc.perform(delete("/api/synapses")
+                        .param("sourceId", "poker")
+                        .param("targetId", "caddy"))
+                .andExpect(status().isNotFound());
     }
 }
