@@ -1,0 +1,94 @@
+import type { AiConfig } from '../types/brain';
+
+export interface HeaderBarProps {
+  neuronCount: number;
+  synapseCount: number;
+  isLoaded: boolean;
+  aiConfig: AiConfig | null;
+  publishedOnly: boolean;
+  onTogglePublishedOnly: (next: boolean) => void;
+  isLightTheme: boolean;
+  onToggleTheme: () => void;
+}
+
+function formatAiBadge(aiConfig: AiConfig): string {
+  if (aiConfig.embeddingProvider === aiConfig.threaderProvider) {
+    return `AI: ${aiConfig.embeddingProvider}`;
+  }
+  return `AI: ${aiConfig.embeddingProvider} / ${aiConfig.threaderProvider}`;
+}
+
+export function HeaderBar({
+  neuronCount,
+  synapseCount,
+  isLoaded,
+  aiConfig,
+  publishedOnly,
+  onTogglePublishedOnly,
+  isLightTheme,
+  onToggleTheme,
+}: HeaderBarProps) {
+  return (
+    <header className="border-b border-[var(--border)] bg-[var(--card)] px-4 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-3 sticky top-0 z-20">
+      <div className="flex items-center gap-3 min-w-0">
+        <div className="w-9 h-9 rounded-xl bg-[var(--primary)] text-[var(--primary-foreground)] flex items-center justify-center shrink-0 shadow-sm">
+          <svg
+            aria-hidden="true"
+            width="20"
+            height="20"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="2"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          >
+            <path d="M12 5a3 3 0 1 0-5.997.125 4 4 0 0 0-2.526 5.77 4 4 0 0 0 .556 6.588A4 4 0 1 0 12 18Z" />
+            <path d="M12 5a3 3 0 1 1 5.997.125 4 4 0 0 1 2.526 5.77 4 4 0 0 1-.556 6.588A4 4 0 1 1 12 18Z" />
+            <path d="M15 13a4.5 4.5 0 0 1-3-4 4.5 4.5 0 0 1-3 4" />
+          </svg>
+        </div>
+        <div className="min-w-0">
+          <h1 className="font-semibold text-sm sm:text-base truncate">
+            Mind Palace · Neural Brain
+          </h1>
+          <p className="text-xs text-[var(--muted-foreground)] truncate">
+            {isLoaded
+              ? `${neuronCount} learned ${neuronCount === 1 ? 'topic' : 'topics'} · ${synapseCount} weighted ${synapseCount === 1 ? 'synapse' : 'synapses'} · say a topic to watch it fire`
+              : 'Connecting to your neural graph…'}
+          </p>
+        </div>
+      </div>
+
+      <div className="flex flex-wrap items-center gap-2 text-xs">
+        {aiConfig && (
+          <span
+            data-testid="ai-config-badge"
+            className="px-2.5 py-1 rounded-full border border-[var(--border)] bg-[var(--background)] font-mono text-[var(--muted-foreground)]"
+          >
+            {formatAiBadge(aiConfig)}
+          </span>
+        )}
+
+        <label className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-[var(--border)] bg-[var(--background)] text-[var(--muted-foreground)] hover:text-[var(--foreground)] cursor-pointer select-none transition-colors">
+          <input
+            type="checkbox"
+            name="publishedOnly"
+            checked={publishedOnly}
+            onChange={(event) => onTogglePublishedOnly(event.target.checked)}
+            className="accent-[var(--primary)] rounded"
+          />
+          <span>Published only</span>
+        </label>
+
+        <button
+          type="button"
+          onClick={onToggleTheme}
+          className="px-2.5 py-1 rounded-lg border border-[var(--border)] bg-[var(--background)] text-[var(--muted-foreground)] hover:text-[var(--foreground)] hover:border-[var(--primary)] transition-colors"
+        >
+          {isLightTheme ? 'Dark theme' : 'Light theme'}
+        </button>
+      </div>
+    </header>
+  );
+}

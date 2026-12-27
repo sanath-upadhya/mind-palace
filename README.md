@@ -34,6 +34,20 @@ Browsing the brain, firing cascades, and running **Recall Challenge** mode only 
    cd backend
    mvn -B -ntp verify
    ```
+4. Start the React + TypeScript + Vite brain UI (proxies `/api` to `http://localhost:8080`):
+   ```bash
+   cd frontend
+   npm install
+   npm run dev
+   ```
+5. Run frontend lint, typecheck, Vitest unit tests, and production bundle build:
+   ```bash
+   cd frontend
+   npm run lint
+   npm run typecheck
+   npm test
+   npm run build
+   ```
 
 See [`.env.example`](.env.example) for database and AI provider environment variables (`AI_PROVIDER`, `EMBEDDING_PROVIDER`, `THREADER_PROVIDER`).
 
