@@ -1,4 +1,4 @@
-# Mind Palace (`shelf.sanathupadhya.com`) — Concept & MVP Spec
+# Mind Palace (`mind.sanathupadhya.com`) — Concept & MVP Spec
 
 ## Vision
 A personal digital **Mind Palace** modeled as a **living human brain**. Every topic, book, paper, game, or film you've learned is a **neuron** placed in its corresponding brain region (Strategy/Frontal, Systems/Parietal, Stories/Temporal, ML & AI/Occipital, Engineering Craft/Cerebellum).

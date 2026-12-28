@@ -13,6 +13,9 @@ server:
   port: ${PORT:8080}
 
 mindpalace:
+  auth:
+    enabled: ${MINDPALACE_AUTH_ENABLED:false}
+    owner-token: ${MINDPALACE_OWNER_TOKEN:}
   seed:
     enabled: ${MINDPALACE_SEED_ENABLED:true}
   ai:

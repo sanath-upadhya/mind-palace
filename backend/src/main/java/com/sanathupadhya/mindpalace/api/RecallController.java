@@ -1,10 +1,12 @@
 package com.sanathupadhya.mindpalace.api;
 
+import com.sanathupadhya.mindpalace.auth.OwnerAuthContext;
 import com.sanathupadhya.mindpalace.domain.RecallPrompt;
 import com.sanathupadhya.mindpalace.domain.RecallStats;
 import com.sanathupadhya.mindpalace.service.RecallService;
 import com.sanathupadhya.mindpalace.service.RecallService.NextRecallChallenge;
 import com.sanathupadhya.mindpalace.service.RecallService.RecallAnswerResult;
+import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import java.util.List;
 import org.springframework.http.HttpStatus;
@@ -34,27 +36,45 @@ public class RecallController {
     @GetMapping("/next")
     public NextRecallChallenge nextChallenge(
             @RequestParam(defaultValue = "false") boolean publishedOnly,
-            @RequestParam(required = false) String excludePromptId
+            @RequestParam(required = false) String excludePromptId,
+            HttpServletRequest request
     ) {
-        return recallService.nextChallenge(publishedOnly, excludePromptId);
+        boolean effectivePublishedOnly = OwnerAuthContext.from(request).effectivePublishedOnly(publishedOnly);
+        return recallService.nextChallenge(effectivePublishedOnly, excludePromptId);
     }
 
     @PostMapping("/answer")
     public RecallAnswerResult submitAnswer(
             @Valid @RequestBody RecallAnswerRequest req,
-            @RequestParam(defaultValue = "false") boolean publishedOnly
+            @RequestParam(defaultValue = "false") boolean publishedOnly,
+            HttpServletRequest request
     ) {
-        return recallService.submitAnswer(req.promptId(), req.neuronId(), publishedOnly);
+        OwnerAuthContext auth = OwnerAuthContext.from(request);
+        boolean effectivePublishedOnly = auth.effectivePublishedOnly(publishedOnly);
+        return recallService.submitAnswer(
+                req.promptId(),
+                req.neuronId(),
+                effectivePublishedOnly,
+                auth.ownerAuthenticated()
+        );
     }
 
     @GetMapping("/stats")
-    public RecallStats getStats(@RequestParam(defaultValue = "false") boolean publishedOnly) {
-        return recallService.stats(publishedOnly);
+    public RecallStats getStats(
+            @RequestParam(defaultValue = "false") boolean publishedOnly,
+            HttpServletRequest request
+    ) {
+        boolean effectivePublishedOnly = OwnerAuthContext.from(request).effectivePublishedOnly(publishedOnly);
+        return recallService.stats(effectivePublishedOnly);
     }
 
     @GetMapping("/prompts")
-    public List<RecallPrompt> listPrompts(@RequestParam(defaultValue = "false") boolean publishedOnly) {
-        return recallService.listPrompts(publishedOnly);
+    public List<RecallPrompt> listPrompts(
+            @RequestParam(defaultValue = "false") boolean publishedOnly,
+            HttpServletRequest request
+    ) {
+        boolean effectivePublishedOnly = OwnerAuthContext.from(request).effectivePublishedOnly(publishedOnly);
+        return recallService.listPrompts(effectivePublishedOnly);
     }
 
     @PostMapping("/prompts")

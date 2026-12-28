@@ -2,6 +2,7 @@
 set -euo pipefail
 
 MINDPALACE_URL="${MINDPALACE_URL:-http://localhost:8080}"
+MINDPALACE_OWNER_TOKEN="${MINDPALACE_OWNER_TOKEN:-}"
 OLLAMA_BASE_URL="${OLLAMA_BASE_URL:-http://localhost:11434}"
 OLLAMA_EMBED_MODEL="${OLLAMA_EMBED_MODEL:-nomic-embed-text}"
 OLLAMA_CHAT_MODEL="${OLLAMA_CHAT_MODEL:-qwen2.5:7b}"
@@ -24,10 +25,11 @@ Options:
   -h, --help            Show this help message
 
 Environment variables:
-  MINDPALACE_URL        Mind Palace backend URL (default: http://localhost:8080)
-  OLLAMA_BASE_URL       Local Ollama server URL (default: http://localhost:11434)
-  OLLAMA_EMBED_MODEL    Expected embedding model (default: nomic-embed-text)
-  OLLAMA_CHAT_MODEL     Expected chat threader model (default: qwen2.5:7b)
+  MINDPALACE_URL          Mind Palace backend URL (default: http://localhost:8080)
+  MINDPALACE_OWNER_TOKEN  Owner token sent as Authorization: Bearer <token> when set
+  OLLAMA_BASE_URL         Local Ollama server URL (default: http://localhost:11434)
+  OLLAMA_EMBED_MODEL      Expected embedding model (default: nomic-embed-text)
+  OLLAMA_CHAT_MODEL       Expected chat threader model (default: qwen2.5:7b)
 EOF
 }
 
@@ -85,8 +87,25 @@ if [[ "$SKIP_OLLAMA_CHECK" != "true" ]]; then
   fi
 fi
 
+tmp_body="$(umask 077 && mktemp)"
+tmp_auth=""
+cleanup() {
+  rm -f "$tmp_body"
+  if [[ -n "$tmp_auth" ]]; then
+    rm -f "$tmp_auth"
+  fi
+}
+trap cleanup EXIT
+
+auth_args=()
+if [[ -n "$MINDPALACE_OWNER_TOKEN" ]]; then
+  tmp_auth="$(umask 077 && mktemp)"
+  printf 'Authorization: Bearer %s\n' "$MINDPALACE_OWNER_TOKEN" >"$tmp_auth"
+  auth_args=(-H "@${tmp_auth}")
+fi
+
 echo "Checking Mind Palace backend at ${MINDPALACE_URL}/api/health..."
-if ! curl -fsS --max-time 5 "${MINDPALACE_URL}/api/health" >/dev/null; then
+if ! curl -fsS --max-time 5 "${auth_args[@]}" "${MINDPALACE_URL}/api/health" >/dev/null; then
   echo "Error: Mind Palace backend is unreachable at ${MINDPALACE_URL}." >&2
   exit 1
 fi
@@ -102,17 +121,18 @@ else
   echo "Triggering batch PENDING enrichment: POST ${TARGET_ENDPOINT}"
 fi
 
-tmp_body="$(mktemp)"
-trap 'rm -f "$tmp_body"' EXIT
-
 http_code="$(curl -sS -o "$tmp_body" -w "%{http_code}" -X POST \
   -H "Accept: application/json" \
+  "${auth_args[@]}" \
   "${TARGET_ENDPOINT}")"
 
 if [[ "$http_code" -lt 200 || "$http_code" -ge 300 ]]; then
   echo "Enrichment request failed with HTTP ${http_code}:" >&2
   cat "$tmp_body" >&2
   echo >&2
+  if [[ "$http_code" == "401" ]]; then
+    echo "Hint: Owner authentication is enabled on ${MINDPALACE_URL}. Export MINDPALACE_OWNER_TOKEN before running $(basename "$0")." >&2
+  fi
   exit 1
 fi
 

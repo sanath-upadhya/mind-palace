@@ -23,7 +23,7 @@ jobs:
 
       - name: Check no .env or secret files are committed
         run: |
-          bad=$(git ls-files | grep -E '(^|/)\.env($|\.(?!example$))|\.(pem|key)$' || true)
+          bad=$(git ls-files | grep -E '(^|/)\.env($|\.)|\.(pem|key)$' | grep -Ev '(^|/)\.env\.(prod\.)?example$' || true)
           if [ -n "$bad" ]; then
             echo "::error::Sensitive file(s) tracked in git:"
             echo "$bad"
@@ -39,7 +39,11 @@ jobs:
           except ImportError:
               print("PyYAML not installed; skipping YAML parse check.")
               sys.exit(0)
-          files = list(pathlib.Path(".github").rglob("*.yml")) + list(pathlib.Path(".github").rglob("*.yaml"))
+          files = (
+              list(pathlib.Path(".github").rglob("*.yml"))
+              + list(pathlib.Path(".github").rglob("*.yaml"))
+              + list(pathlib.Path(".").glob("docker-compose*.yml"))
+          )
           for f in files:
               with f.open("r", encoding="utf-8") as fh:
                   yaml.safe_load(fh)
