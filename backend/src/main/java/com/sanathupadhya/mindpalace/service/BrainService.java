@@ -57,7 +57,12 @@ public class BrainService {
     }
 
     public Neuron getNeuron(String id) {
+        return getNeuron(id, false);
+    }
+
+    public Neuron getNeuron(String id, boolean publishedOnly) {
         return neuronRepository.findById(id)
+                .filter(neuron -> !publishedOnly || neuron.published())
                 .orElseThrow(() -> new ResourceNotFoundException("Neuron not found: " + id));
     }
 
@@ -66,7 +71,8 @@ public class BrainService {
     }
 
     public List<Synapse> synapsesForNeuron(String neuronId, boolean publishedOnly) {
-        if (!neuronRepository.existsById(neuronId)) {
+        Neuron target = neuronRepository.findById(neuronId).orElse(null);
+        if (target == null || (publishedOnly && !target.published())) {
             throw new ResourceNotFoundException("Neuron not found: " + neuronId);
         }
         return synapseRepository.findByNeuronId(neuronId, publishedOnly);

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   BrainApiError,
+  clearOwnerToken,
   createNeuron,
   createRecallPrompt,
   createSynapse,
@@ -9,16 +10,20 @@ import {
   fetchAiConfig,
   fetchBrainSnapshot,
   fetchFireCascade,
+  fetchHealthStatus,
   fetchNextRecallChallenge,
   fetchRecallStats,
   runBatchEnrichment,
+  setOwnerToken,
   submitRecallAnswer,
   updateNeuron,
+  verifyOwnerToken,
 } from './api/brainApi';
 import { BrainCanvas } from './components/BrainCanvas';
 import { BrainEmptyErrorState } from './components/BrainEmptyErrorState';
 import { HeaderBar } from './components/HeaderBar';
 import { NeuronModal } from './components/NeuronModal';
+import { OwnerAuthModal } from './components/OwnerAuthModal';
 import { RecallChallengePanel } from './components/RecallChallengePanel';
 import { SynapticTraceInspector } from './components/SynapticTraceInspector';
 import { TopicPromptBar } from './components/TopicPromptBar';
@@ -49,6 +54,9 @@ export function App() {
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [statusReadout, setStatusReadout] = useState<string>('Loading neural graph…');
   const [publishedOnly, setPublishedOnly] = useState<boolean>(false);
+  const [authEnabled, setAuthEnabled] = useState<boolean>(false);
+  const [isOwnerAuthenticated, setIsOwnerAuthenticated] = useState<boolean>(true);
+  const [isOwnerAuthModalOpen, setIsOwnerAuthModalOpen] = useState<boolean>(false);
   const [isFiring, setIsFiring] = useState<boolean>(false);
   const [waveNonce, setWaveNonce] = useState<number>(0);
   const [motionPaused, setMotionPaused] = useState<boolean>(false);
@@ -81,6 +89,9 @@ export function App() {
   const recallRequestSeqRef = useRef(0);
   const activeOriginIdRef = useRef<string | null>(null);
 
+  const isReadOnly = authEnabled && !isOwnerAuthenticated;
+  const effectivePublishedOnly = isReadOnly || publishedOnly;
+
   useEffect(() => {
     if (typeof document === 'undefined') {
       return;
@@ -108,13 +119,24 @@ export function App() {
       setStatusReadout('Loading neural graph…');
 
       try {
-        const [brainData, aiData] = await Promise.all([
+        const [brainData, aiData, healthData] = await Promise.all([
           fetchBrainSnapshot({ publishedOnly, signal }),
           fetchAiConfig({ signal }).catch(() => null),
+          fetchHealthStatus({ signal }).catch(() => null),
         ]);
 
         if (signal?.aborted) {
           return;
+        }
+
+        let resolvedReadOnly = false;
+        if (healthData) {
+          setAuthEnabled(healthData.authEnabled);
+          setIsOwnerAuthenticated(healthData.authenticated);
+          resolvedReadOnly = healthData.authEnabled && !healthData.authenticated;
+          if (resolvedReadOnly) {
+            clearOwnerToken();
+          }
         }
 
         setSnapshot(brainData);
@@ -137,7 +159,7 @@ export function App() {
           brainData.neurons[0].id;
 
         const apiCascade = await fetchFireCascade(preferredTopic, {
-          publishedOnly,
+          publishedOnly: resolvedReadOnly || publishedOnly,
           signal,
         }).catch(() => null);
 
@@ -189,7 +211,7 @@ export function App() {
       preferredOriginId?: string | null,
       overridePublishedOnly?: boolean,
     ): Promise<void> => {
-      const effectivePublished = overridePublishedOnly ?? publishedOnly;
+      const effectivePublished = overridePublishedOnly ?? effectivePublishedOnly;
       const freshSnapshot = await fetchBrainSnapshot({
         publishedOnly: effectivePublished,
       });
@@ -229,11 +251,11 @@ export function App() {
       setWaveNonce((prev) => prev + 1);
       setStatusReadout(`Firing: ${nextCascade.origin.label}`);
     },
-    [publishedOnly],
+    [effectivePublishedOnly],
   );
 
   const loadRecallChallenge = useCallback(
-    async (excludePromptId?: string) => {
+    async (excludePromptId?: string, overridePublishedOnly?: boolean) => {
       const seq = recallRequestSeqRef.current + 1;
       recallRequestSeqRef.current = seq;
       setIsRecallLoading(true);
@@ -242,10 +264,15 @@ export function App() {
       setRecallCascade(null);
       setRecallHintVisible(false);
 
+      const queryPublishedOnly = overridePublishedOnly ?? effectivePublishedOnly;
+
       try {
         const [nextPrompt, latestStats] = await Promise.all([
-          fetchNextRecallChallenge({ publishedOnly, excludePromptId }),
-          fetchRecallStats({ publishedOnly }),
+          fetchNextRecallChallenge({
+            publishedOnly: queryPublishedOnly,
+            excludePromptId,
+          }),
+          fetchRecallStats({ publishedOnly: queryPublishedOnly }),
         ]);
 
         if (seq !== recallRequestSeqRef.current) {
@@ -275,7 +302,7 @@ export function App() {
         }
       }
     },
-    [publishedOnly],
+    [effectivePublishedOnly],
   );
 
   useEffect(() => {
@@ -283,6 +310,48 @@ export function App() {
       void loadRecallChallenge();
     }
   }, [mode, loadRecallChallenge]);
+
+  const handleUnauthorizedMutation = useCallback(
+    (err: unknown) => {
+      if (err instanceof BrainApiError && err.status === 401) {
+        clearOwnerToken();
+        setAuthEnabled(true);
+        setIsOwnerAuthenticated(false);
+        setIsNeuronModalOpen(false);
+        setEditingNeuron(null);
+        setIsOwnerAuthModalOpen(true);
+        void refreshBrainGraph(activeOriginIdRef.current, true).catch(() => undefined);
+      }
+    },
+    [refreshBrainGraph],
+  );
+
+  const handleOwnerSignIn = useCallback(
+    async (candidateToken: string) => {
+      const verified = await verifyOwnerToken(candidateToken);
+      setOwnerToken(candidateToken);
+      setAuthEnabled(verified.authEnabled || true);
+      setIsOwnerAuthenticated(true);
+      setPublishedOnly(false);
+      await refreshBrainGraph(activeOriginIdRef.current, false);
+      if (mode === 'recall') {
+        await loadRecallChallenge(undefined, false);
+      }
+    },
+    [loadRecallChallenge, mode, refreshBrainGraph],
+  );
+
+  const handleOwnerSignOut = useCallback(() => {
+    clearOwnerToken();
+    setIsOwnerAuthenticated(false);
+    setIsNeuronModalOpen(false);
+    setEditingNeuron(null);
+    setEnrichmentError(null);
+    void refreshBrainGraph(activeOriginIdRef.current, true).catch(() => undefined);
+    if (mode === 'recall') {
+      void loadRecallChallenge(undefined, true);
+    }
+  }, [loadRecallChallenge, mode, refreshBrainGraph]);
 
   const handleChangeMode = useCallback(
     (nextMode: WorkspaceMode) => {
@@ -319,7 +388,9 @@ export function App() {
       setIsFiring(true);
 
       try {
-        const result = await fetchFireCascade(trimmed, { publishedOnly });
+        const result = await fetchFireCascade(trimmed, {
+          publishedOnly: effectivePublishedOnly,
+        });
         if (seq !== fireRequestSeqRef.current) {
           return;
         }
@@ -357,7 +428,7 @@ export function App() {
         }
       }
     },
-    [mode, publishedOnly, snapshot],
+    [effectivePublishedOnly, mode, snapshot],
   );
 
   const handleSubmitRecallGuess = useCallback(
@@ -375,7 +446,7 @@ export function App() {
             promptId: recallChallenge.promptId,
             neuronId: neuron.id,
           },
-          { publishedOnly },
+          { publishedOnly: effectivePublishedOnly },
         );
 
         setRecallResult(answer);
@@ -409,7 +480,13 @@ export function App() {
         setIsRecallSubmitting(false);
       }
     },
-    [isRecallSubmitting, publishedOnly, recallChallenge, recallResult, snapshot],
+    [
+      effectivePublishedOnly,
+      isRecallSubmitting,
+      recallChallenge,
+      recallResult,
+      snapshot,
+    ],
   );
 
   const handleSelectNeuron = useCallback(
@@ -440,70 +517,100 @@ export function App() {
 
   const handleCreateNeuron = useCallback(
     async (payload: CreateNeuronPayload) => {
-      const created = await createNeuron(payload);
-      const nextPublishedOnly =
-        publishedOnly && !created.published ? false : publishedOnly;
-      if (nextPublishedOnly !== publishedOnly) {
-        setPublishedOnly(false);
+      try {
+        const created = await createNeuron(payload);
+        const nextPublishedOnly =
+          publishedOnly && !created.published ? false : publishedOnly;
+        if (nextPublishedOnly !== publishedOnly) {
+          setPublishedOnly(false);
+        }
+        if (mode !== 'trigger') {
+          setMode('trigger');
+          setRecallResult(null);
+          setRecallCascade(null);
+        }
+        await refreshBrainGraph(created.id, nextPublishedOnly);
+      } catch (err) {
+        handleUnauthorizedMutation(err);
+        throw err;
       }
-      if (mode !== 'trigger') {
-        setMode('trigger');
-        setRecallResult(null);
-        setRecallCascade(null);
-      }
-      await refreshBrainGraph(created.id, nextPublishedOnly);
     },
-    [mode, publishedOnly, refreshBrainGraph],
+    [handleUnauthorizedMutation, mode, publishedOnly, refreshBrainGraph],
   );
 
   const handleUpdateNeuron = useCallback(
     async (id: string, payload: UpdateNeuronPayload) => {
-      const updated = await updateNeuron(id, payload);
-      const nextPublishedOnly =
-        publishedOnly && !updated.published ? false : publishedOnly;
-      if (nextPublishedOnly !== publishedOnly) {
-        setPublishedOnly(false);
+      try {
+        const updated = await updateNeuron(id, payload);
+        const nextPublishedOnly =
+          publishedOnly && !updated.published ? false : publishedOnly;
+        if (nextPublishedOnly !== publishedOnly) {
+          setPublishedOnly(false);
+        }
+        await refreshBrainGraph(updated.id, nextPublishedOnly);
+      } catch (err) {
+        handleUnauthorizedMutation(err);
+        throw err;
       }
-      await refreshBrainGraph(updated.id, nextPublishedOnly);
     },
-    [publishedOnly, refreshBrainGraph],
+    [handleUnauthorizedMutation, publishedOnly, refreshBrainGraph],
   );
 
   const handleDeleteNeuron = useCallback(
     async (neuron: Neuron) => {
-      await deleteNeuron(neuron.id);
-      if (activeOriginIdRef.current === neuron.id) {
-        activeOriginIdRef.current = null;
+      try {
+        await deleteNeuron(neuron.id);
+        if (activeOriginIdRef.current === neuron.id) {
+          activeOriginIdRef.current = null;
+        }
+        await refreshBrainGraph(null);
+      } catch (err) {
+        handleUnauthorizedMutation(err);
+        throw err;
       }
-      await refreshBrainGraph(null);
     },
-    [refreshBrainGraph],
+    [handleUnauthorizedMutation, refreshBrainGraph],
   );
 
   const handleCreateSynapse = useCallback(
     async (payload: CreateSynapsePayload) => {
-      await createSynapse(payload);
-      await refreshBrainGraph(payload.sourceId);
+      try {
+        await createSynapse(payload);
+        await refreshBrainGraph(payload.sourceId);
+      } catch (err) {
+        handleUnauthorizedMutation(err);
+        throw err;
+      }
     },
-    [refreshBrainGraph],
+    [handleUnauthorizedMutation, refreshBrainGraph],
   );
 
   const handleDeleteSynapse = useCallback(
     async (sourceId: string, targetId: string) => {
-      await deleteSynapse(sourceId, targetId);
-      await refreshBrainGraph(activeOriginIdRef.current ?? sourceId);
+      try {
+        await deleteSynapse(sourceId, targetId);
+        await refreshBrainGraph(activeOriginIdRef.current ?? sourceId);
+      } catch (err) {
+        handleUnauthorizedMutation(err);
+        throw err;
+      }
     },
-    [refreshBrainGraph],
+    [handleUnauthorizedMutation, refreshBrainGraph],
   );
 
   const handleCreateRecallPrompt = useCallback(
     async (payload: CreateRecallPromptPayload) => {
-      await createRecallPrompt(payload);
-      void fetchRecallStats({ publishedOnly })
-        .then((freshStats) => setRecallStats(freshStats))
-        .catch(() => undefined);
+      try {
+        await createRecallPrompt(payload);
+        void fetchRecallStats({ publishedOnly: effectivePublishedOnly })
+          .then((freshStats) => setRecallStats(freshStats))
+          .catch(() => undefined);
+      } catch (err) {
+        handleUnauthorizedMutation(err);
+        throw err;
+      }
     },
-    [publishedOnly],
+    [effectivePublishedOnly, handleUnauthorizedMutation],
   );
 
   const pendingCount = useMemo(
@@ -513,7 +620,7 @@ export function App() {
   );
 
   const handleEnrichPending = useCallback(async () => {
-    if (isEnriching) {
+    if (isEnriching || isReadOnly) {
       return;
     }
     setIsEnriching(true);
@@ -525,6 +632,7 @@ export function App() {
         `Enriched ${result.enrichedCount} ${result.enrichedCount === 1 ? 'topic' : 'topics'} (+${result.synapsesCreated} ${result.synapsesCreated === 1 ? 'synapse' : 'synapses'})`,
       );
     } catch (err) {
+      handleUnauthorizedMutation(err);
       const detail =
         err instanceof BrainApiError
           ? (err.detail ?? err.message)
@@ -533,7 +641,7 @@ export function App() {
     } finally {
       setIsEnriching(false);
     }
-  }, [isEnriching, refreshBrainGraph]);
+  }, [handleUnauthorizedMutation, isEnriching, isReadOnly, refreshBrainGraph]);
 
   const hasNeurons = Boolean(snapshot && snapshot.neurons.length > 0);
   const displayedCascade = mode === 'recall' ? recallCascade : cascade;
@@ -554,22 +662,34 @@ export function App() {
         aiConfig={aiConfig}
         pendingCount={pendingCount}
         isEnriching={isEnriching}
-        onEnrichPending={() => {
-          void handleEnrichPending();
-        }}
+        onEnrichPending={
+          isReadOnly
+            ? undefined
+            : () => {
+                void handleEnrichPending();
+              }
+        }
         mode={mode}
         onChangeMode={handleChangeMode}
         onOpenCapture={() => {
+          if (isReadOnly) {
+            return;
+          }
           setEditingNeuron(null);
           setIsNeuronModalOpen(true);
         }}
-        publishedOnly={publishedOnly}
+        publishedOnly={effectivePublishedOnly}
         onTogglePublishedOnly={setPublishedOnly}
+        isReadOnly={isReadOnly}
+        authEnabled={authEnabled}
+        isOwnerAuthenticated={isOwnerAuthenticated}
+        onOpenOwnerSignIn={() => setIsOwnerAuthModalOpen(true)}
+        onOwnerSignOut={handleOwnerSignOut}
         isLightTheme={isLightTheme}
         onToggleTheme={() => setIsLightTheme((prev) => !prev)}
       />
 
-      {enrichmentError && (
+      {enrichmentError && !isReadOnly && (
         <div
           role="alert"
           data-testid="enrichment-error-banner"
@@ -627,12 +747,16 @@ export function App() {
           {loadState === 'ready' && !hasNeurons && (
             <BrainEmptyErrorState
               kind="empty"
-              publishedOnly={publishedOnly}
-              onShowAllTopics={() => setPublishedOnly(false)}
-              onOpenCapture={() => {
-                setEditingNeuron(null);
-                setIsNeuronModalOpen(true);
-              }}
+              publishedOnly={effectivePublishedOnly}
+              onShowAllTopics={isReadOnly ? undefined : () => setPublishedOnly(false)}
+              onOpenCapture={
+                isReadOnly
+                  ? undefined
+                  : () => {
+                      setEditingNeuron(null);
+                      setIsNeuronModalOpen(true);
+                    }
+              }
               onRetry={() => {
                 void loadBrain();
               }}
@@ -683,20 +807,24 @@ export function App() {
             neuronsById={neuronsById}
             allNeurons={snapshot?.neurons}
             onSelectNeuronId={handleSelectNeuronId}
-            onEditNeuron={(neuron) => {
-              setEditingNeuron(neuron);
-              setIsNeuronModalOpen(true);
-            }}
-            onDeleteNeuron={handleDeleteNeuron}
-            onCreateSynapse={handleCreateSynapse}
-            onDeleteSynapse={handleDeleteSynapse}
-            onCreateRecallPrompt={handleCreateRecallPrompt}
+            onEditNeuron={
+              isReadOnly
+                ? undefined
+                : (neuron) => {
+                    setEditingNeuron(neuron);
+                    setIsNeuronModalOpen(true);
+                  }
+            }
+            onDeleteNeuron={isReadOnly ? undefined : handleDeleteNeuron}
+            onCreateSynapse={isReadOnly ? undefined : handleCreateSynapse}
+            onDeleteSynapse={isReadOnly ? undefined : handleDeleteSynapse}
+            onCreateRecallPrompt={isReadOnly ? undefined : handleCreateRecallPrompt}
           />
         )}
       </main>
 
       <NeuronModal
-        isOpen={isNeuronModalOpen}
+        isOpen={!isReadOnly && isNeuronModalOpen}
         initialNeuron={editingNeuron}
         onClose={() => {
           setIsNeuronModalOpen(false);
@@ -704,6 +832,12 @@ export function App() {
         }}
         onCreate={handleCreateNeuron}
         onUpdate={handleUpdateNeuron}
+      />
+
+      <OwnerAuthModal
+        isOpen={isOwnerAuthModalOpen}
+        onClose={() => setIsOwnerAuthModalOpen(false)}
+        onSignIn={handleOwnerSignIn}
       />
     </div>
   );

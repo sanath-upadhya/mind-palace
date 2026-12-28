@@ -6,6 +6,7 @@ import type {
   CreateRecallPromptPayload,
   CreateSynapsePayload,
   FireCascade,
+  HealthAuthStatus,
   Neuron,
   NeuronEnrichmentResult,
   NextRecallChallenge,
@@ -16,6 +17,51 @@ import type {
   Synapse,
   UpdateNeuronPayload,
 } from '../types/brain';
+
+export const OWNER_TOKEN_STORAGE_KEY = 'mindpalace.ownerToken';
+let memoryFallbackOwnerToken: string | null = null;
+
+export function getOwnerToken(): string | null {
+  if (typeof window !== 'undefined') {
+    try {
+      const stored = window.sessionStorage.getItem(OWNER_TOKEN_STORAGE_KEY);
+      const clean = stored?.trim() ?? '';
+      return clean || memoryFallbackOwnerToken;
+    } catch {
+      return memoryFallbackOwnerToken;
+    }
+  }
+  return memoryFallbackOwnerToken;
+}
+
+export function setOwnerToken(token: string): void {
+  const clean = token.trim();
+  if (!clean) {
+    clearOwnerToken();
+    return;
+  }
+  if (typeof window !== 'undefined') {
+    try {
+      window.sessionStorage.setItem(OWNER_TOKEN_STORAGE_KEY, clean);
+      memoryFallbackOwnerToken = null;
+      return;
+    } catch {
+      // Storage unavailable; keep token in tab memory only.
+    }
+  }
+  memoryFallbackOwnerToken = clean;
+}
+
+export function clearOwnerToken(): void {
+  memoryFallbackOwnerToken = null;
+  if (typeof window !== 'undefined') {
+    try {
+      window.sessionStorage.removeItem(OWNER_TOKEN_STORAGE_KEY);
+    } catch {
+      // Ignore storage removal errors in restricted environments.
+    }
+  }
+}
 
 export class BrainApiError extends Error {
   public readonly status?: number;
@@ -55,6 +101,7 @@ async function requestJson<T>(
     baseUrl?: string;
     signal?: AbortSignal;
     allow404?: boolean;
+    ownerToken?: string | null;
   },
 ): Promise<T | null> {
   const url = `${resolveApiBaseUrl(options?.baseUrl)}${path}`;
@@ -64,6 +111,13 @@ async function requestJson<T>(
   };
   if (options?.body !== undefined) {
     headers['Content-Type'] = 'application/json';
+  }
+  const token =
+    options?.ownerToken !== undefined
+      ? (options.ownerToken?.trim() ?? '')
+      : (getOwnerToken() ?? '');
+  if (token) {
+    headers.Authorization = `Bearer ${token}`;
   }
 
   let response: Response;
@@ -116,6 +170,53 @@ async function requestJson<T>(
   }
 
   return (await response.json()) as T;
+}
+
+export async function fetchHealthStatus(
+  options?: MutationRequestOptions,
+): Promise<HealthAuthStatus> {
+  const data = await requestJson<Partial<HealthAuthStatus>>('/api/health', {
+    baseUrl: options?.baseUrl,
+    signal: options?.signal,
+  });
+  const authEnabled = Boolean(data?.authEnabled);
+  const authenticated =
+    typeof data?.authenticated === 'boolean' ? data.authenticated : !authEnabled;
+  const publishedOnly =
+    typeof data?.publishedOnly === 'boolean'
+      ? data.publishedOnly
+      : authEnabled && !authenticated;
+  return {
+    status: data?.status ?? 'UP',
+    authEnabled,
+    authenticated,
+    publishedOnly,
+  };
+}
+
+export async function verifyOwnerToken(
+  token: string,
+  options?: MutationRequestOptions,
+): Promise<{ authEnabled: boolean; authenticated: boolean }> {
+  const clean = token.trim();
+  if (!clean) {
+    throw new BrainApiError('Enter a valid owner token.', {
+      status: 401,
+      detail: 'Enter a valid owner token.',
+    });
+  }
+  const data = await requestJson<{ authEnabled?: boolean; authenticated?: boolean }>(
+    '/api/auth/verify',
+    {
+      baseUrl: options?.baseUrl,
+      signal: options?.signal,
+      ownerToken: clean,
+    },
+  );
+  return {
+    authEnabled: Boolean(data?.authEnabled),
+    authenticated: Boolean(data?.authenticated ?? true),
+  };
 }
 
 export async function fetchBrainSnapshot(

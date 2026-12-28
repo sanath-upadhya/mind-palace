@@ -1,23 +1,32 @@
 # Mind Palace
 
-A personal digital **Mind Palace** modeled as a living human brain. Every topic, book, paper, game, or film you've learned is a neuron grouped by cognitive region. Saying or typing a topic (e.g. **"poker"**) fires an animated synaptic wave showing which primary and secondary nodes trigger and *how* they connect.
+A personal digital **Mind Palace** modeled as a living human brain (`mind.sanathupadhya.com`). Every topic, book, paper, game, or film you've learned is a neuron grouped by cognitive region. Saying or typing a topic (e.g. **"poker"**) fires an animated synaptic wave showing which primary and secondary nodes trigger and *how* they connect.
 
 ## Design & Mockup
 - [docs/spec.md](docs/spec.md) — product vision, core features, Active Recall priority, and VPS-friendly architecture.
 - [docs/mockup-brain.html](docs/mockup-brain.html) — interactive human-brain activation mockup (open directly in a browser).
 
-## Planned Layout
+## Repository Layout
 | Path | Contents |
 |---|---|
-| `backend/` | API, graph/synapse store, Active Recall engine, and pluggable AI indexer interface (Java 21 + Spring Boot + PostgreSQL/`pgvector`, or Python/FastAPI) |
-| `frontend/` | Interactive brain UI, Active Recall Challenge mode, `+ Capture` note modal, neuron CRUD, and manual synapse wiring (React + TypeScript + Canvas) |
+| `backend/` | Spring Boot 3.4 (Java 21) API, PostgreSQL/`pgvector` store, firing cascade engine, Active Recall engine, owner Bearer-token auth, and pluggable AI providers (`Dockerfile` included) |
+| `frontend/` | React 19 + TypeScript + HTML5 Canvas brain UI, Active Recall Challenge mode, `+ Capture` note modal, neuron CRUD, manual synapse wiring, and owner sign-in/read-only mode (`Dockerfile` + `nginx.conf` included) |
+| `scripts/` | `sync-ollama.sh` batch & single-neuron enrichment helper (supports `MINDPALACE_OWNER_TOKEN`) |
 | `docs/` | Spec, architecture notes, and interactive mockups |
 
 ## AI Without Overloading the VPS
 Browsing the brain, firing cascades, and running **Recall Challenge** mode only read pre-computed nodes, edges, and prompts—no LLM is required on the VPS at runtime. Enrichment (embeddings, motif tagging, thread explanations, and recall questions) sits behind a pluggable provider so you can run it via:
 - Local **Ollama** on your Mac (batch sync, matching `ai-agents`)
 - A lightweight **API** call on capture
-- Pre-computed / seeded data during early development
+- Pre-computed / seeded data during local development
+
+## Owner Authentication & Public Read-Only Mode
+Mind Palace supports lightweight environment-driven owner authentication:
+- **`MINDPALACE_AUTH_ENABLED=false` (default for local dev):** Full owner capabilities (`+ Capture`, neuron edit/delete, manual synapse wiring, recall prompt authoring, and `Enrich Pending`) are unlocked without a token.
+- **`MINDPALACE_AUTH_ENABLED=true` (production):**
+  - **Public visitors** automatically browse in **Read-Only Mode** (`GET /api/brain`, `GET /api/brain/fire`, `GET /api/neurons`, `GET /api/synapses`, `GET /api/recall/*`, and `GET /api/health` force `publishedOnly=true` automatically when unauthenticated). Visitors can still explore published topics, fire 2-hop cascades, and play Active Recall Challenges without mutating persistent mastery streaks.
+  - **Owner mutations & enrichment** (`POST/PATCH/DELETE /api/neurons`, `POST/DELETE /api/synapses`, `POST /api/enrichment/**`, `POST/DELETE /api/recall/prompts`, and `GET /api/auth/verify`) verify `Authorization: Bearer <MINDPALACE_OWNER_TOKEN>` using constant-time SHA-256 digest comparison, returning `401 Unauthorized` otherwise.
+  - **Frontend Sign-In:** Click **Owner Sign In** in the header to verify and store your token in tab `sessionStorage`/memory (never logged) and unlock private notes and authoring controls; **Owner Sign Out** clears the token immediately.
 
 ## Local Development (PostgreSQL + pgvector)
 1. Start local PostgreSQL 16 with `pgvector`:
@@ -49,7 +58,7 @@ Browsing the brain, firing cascades, and running **Recall Challenge** mode only 
    npm run build
    ```
 
-See [`.env.example`](.env.example) for database and AI provider environment variables (`AI_PROVIDER`, `EMBEDDING_PROVIDER`, `THREADER_PROVIDER`).
+See [`.env.example`](.env.example) for local dev settings and [`.env.prod.example`](.env.prod.example) for production settings.
 
 ### AI Enrichment Modes (Ollama, API, or Hybrid)
 Mind Palace supports three pluggable AI indexing modes (configured globally via `AI_PROVIDER` or per capability via `EMBEDDING_PROVIDER` and `THREADER_PROVIDER`):
@@ -64,23 +73,50 @@ Mind Palace supports three pluggable AI indexing modes (configured globally via 
    # 2. Start Mind Palace backend in ollama mode
    AI_PROVIDER=ollama OLLAMA_BASE_URL=http://localhost:11434 mvn -f backend/pom.xml spring-boot:run
 
-   # 3. Batch-enrich all PENDING neurons (or click "Enrich Pending" in the header UI)
-   ./scripts/sync-ollama.sh
+   # 3. Batch-enrich all PENDING neurons (pass MINDPALACE_OWNER_TOKEN when auth is enabled)
+   MINDPALACE_OWNER_TOKEN=your-token ./scripts/sync-ollama.sh
    # Re-enrich a specific neuron on demand:
-   ./scripts/sync-ollama.sh --neuron poker
+   MINDPALACE_OWNER_TOKEN=your-token ./scripts/sync-ollama.sh --neuron poker
    ```
-   *(If your backend runs on a remote VPS, tunnel local Mac Ollama on demand via `ssh -R 11434:localhost:11434 <vps-host>` and run `./scripts/sync-ollama.sh --skip-ollama-check`.)*
+   *(If your backend runs on the remote VPS, tunnel local Mac Ollama on demand via `ssh -R 11434:localhost:11434 <vps-host>` and run `MINDPALACE_URL=https://mind.sanathupadhya.com MINDPALACE_OWNER_TOKEN=... ./scripts/sync-ollama.sh --skip-ollama-check`.)*
 3. **`api` (instant capture threading):** Set `AI_PROVIDER=api` (or hybrid `EMBEDDING_PROVIDER=ollama` + `THREADER_PROVIDER=api`) with `AI_API_KEY`, `AI_API_BASE_URL` (defaults to Gemini REST; also supports OpenAI-compatible `/v1` endpoints), and `AI_API_MODEL`. Capturing a note automatically embeds and wires cross-domain synapses; if the API is temporarily unreachable, capture still succeeds and leaves the neuron `PENDING` for later retry.
 
+## Production Deployment (Docker Compose + `server-edge` Caddy)
+Mind Palace runs as a self-contained Compose project (`mind-palace` in `/opt/mind-palace`) behind the shared VPS Caddy edge proxy (`sanath-upadhya/server-edge`):
+
+- **Port allocation on `127.0.0.1`:**
+  - `3000` — `poker.sanathupadhya.com`
+  - `3200` — `churn.sanathupadhya.com`
+  - `3300` — `sanathupadhya.com/api/contact`
+  - `3400` — `cricket.sanathupadhya.com`
+  - `3500` — `mind.sanathupadhya.com` (`MINDPALACE_PORT`, bound to `127.0.0.1` only so Docker never bypasses `ufw`)
+
+### Deploying on the VPS
+1. Clone into `/opt/mind-palace` and create `.env` from [`.env.prod.example`](.env.prod.example):
+   ```bash
+   git clone https://github.com/sanath-upadhya/mind-palace.git /opt/mind-palace
+   cd /opt/mind-palace
+   cp .env.prod.example .env
+   chmod 600 .env
+   # Edit .env and set strong random values for POSTGRES_PASSWORD and MINDPALACE_OWNER_TOKEN
+   ```
+2. Build and start the 3-container stack (`postgres` with `pgvector/pgvector:pg16`, non-root `backend`, and unprivileged `web` nginx proxy):
+   ```bash
+   docker compose -f docker-compose.prod.yml up -d --build --wait
+   curl -fsS http://127.0.0.1:3500/api/health
+   ```
+3. Point DNS `mind.sanathupadhya.com` directly at the VPS (**DNS only** / grey cloud in Cloudflare) and merge `caddy/sites/mind.caddy` in `sanath-upadhya/server-edge` (which forwards `mind.sanathupadhya.com` to `127.0.0.1:3500` with HSTS, `app_security_headers`, and per-visitor rate limits).
+
 ### Core Backend Endpoints
-- `GET /api/health` — liveness check
-- `GET /api/brain?publishedOnly=false` — full graph snapshot (`neurons` + `synapses`)
-- `GET /api/brain/fire?topic=poker` — 2-hop firing cascade
+- `GET /api/health` — liveness & auth-mode status (`status`, `authEnabled`, `authenticated`, `publishedOnly`)
+- `GET /api/auth/verify` — verifies `Authorization: Bearer <token>` (`200` valid, `401` invalid when auth enabled)
+- `GET /api/brain?publishedOnly=false` — graph snapshot (`neurons` + `synapses`; forces `publishedOnly=true` when unauthenticated)
+- `GET /api/brain/fire?topic=poker` — 2-hop firing cascade (forces `publishedOnly=true` when unauthenticated)
 - `GET /api/brain/ai-config` — active AI provider modes (no secrets)
-- `GET/POST /api/neurons`, `GET/PATCH/DELETE /api/neurons/{id}` — neuron CRUD
-- `GET/POST/DELETE /api/synapses` — manual undirected synapse wiring
-- `POST /api/enrichment/run`, `POST /api/enrichment/{neuronId}` — batch-enrich `PENDING` neurons or re-enrich a single neuron (`pgvector` embeddings + cross-domain synapse proposals)
-- `GET /api/recall/next`, `POST /api/recall/answer`, `GET /api/recall/stats`, `GET/POST/DELETE /api/recall/prompts` — Active Recall with spaced-repetition mastery & streak tracking
+- `GET/POST /api/neurons`, `GET/PATCH/DELETE /api/neurons/{id}` — neuron CRUD (writes require owner token)
+- `GET/POST/DELETE /api/synapses` — manual undirected synapse wiring (writes require owner token)
+- `POST /api/enrichment/run`, `POST /api/enrichment/{neuronId}` — batch-enrich `PENDING` neurons or re-enrich a single neuron (requires owner token)
+- `GET /api/recall/next`, `POST /api/recall/answer`, `GET /api/recall/stats`, `GET/POST/DELETE /api/recall/prompts` — Active Recall with spaced-repetition mastery & streak tracking (`POST/DELETE /api/recall/prompts` require owner token)
 
 ## Workflow & Branch Protection
 `main` is protected:

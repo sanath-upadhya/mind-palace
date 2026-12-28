@@ -13,6 +13,11 @@ export interface HeaderBarProps {
   onOpenCapture: () => void;
   publishedOnly: boolean;
   onTogglePublishedOnly: (next: boolean) => void;
+  isReadOnly?: boolean;
+  authEnabled?: boolean;
+  isOwnerAuthenticated?: boolean;
+  onOpenOwnerSignIn?: () => void;
+  onOwnerSignOut?: () => void;
   isLightTheme: boolean;
   onToggleTheme: () => void;
 }
@@ -46,11 +51,19 @@ export function HeaderBar({
   onOpenCapture,
   publishedOnly,
   onTogglePublishedOnly,
+  isReadOnly = false,
+  authEnabled = false,
+  isOwnerAuthenticated = true,
+  onOpenOwnerSignIn,
+  onOwnerSignOut,
   isLightTheme,
   onToggleTheme,
 }: HeaderBarProps) {
   const showEnrichPending =
-    pendingCount > 0 && hasLiveEnrichmentProvider(aiConfig) && Boolean(onEnrichPending);
+    !isReadOnly &&
+    pendingCount > 0 &&
+    hasLiveEnrichmentProvider(aiConfig) &&
+    Boolean(onEnrichPending);
 
   return (
     <header className="border-b border-[var(--border)] bg-[var(--card)] px-4 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-3 sticky top-0 z-20">
@@ -117,14 +130,16 @@ export function HeaderBar({
           </button>
         </div>
 
-        <button
-          type="button"
-          onClick={onOpenCapture}
-          data-testid="open-capture-button"
-          className="px-3 py-1.5 rounded-lg bg-[var(--primary)] text-[var(--primary-foreground)] font-semibold hover:opacity-90 transition-opacity"
-        >
-          + Capture
-        </button>
+        {!isReadOnly && (
+          <button
+            type="button"
+            onClick={onOpenCapture}
+            data-testid="open-capture-button"
+            className="px-3 py-1.5 rounded-lg bg-[var(--primary)] text-[var(--primary-foreground)] font-semibold hover:opacity-90 transition-opacity"
+          >
+            + Capture
+          </button>
+        )}
 
         {showEnrichPending && (
           <button
@@ -140,7 +155,7 @@ export function HeaderBar({
           </button>
         )}
 
-        {aiConfig && (
+        {!isReadOnly && aiConfig && (
           <span
             data-testid="ai-config-badge"
             className="px-2.5 py-1 rounded-full border border-[var(--border)] bg-[var(--background)] font-mono text-[var(--muted-foreground)]"
@@ -149,16 +164,47 @@ export function HeaderBar({
           </span>
         )}
 
-        <label className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-[var(--border)] bg-[var(--background)] text-[var(--muted-foreground)] hover:text-[var(--foreground)] cursor-pointer select-none transition-colors">
-          <input
-            type="checkbox"
-            name="publishedOnly"
-            checked={publishedOnly}
-            onChange={(event) => onTogglePublishedOnly(event.target.checked)}
-            className="accent-[var(--primary)] rounded"
-          />
-          <span>Published only</span>
-        </label>
+        {isReadOnly ? (
+          <span
+            data-testid="public-readonly-badge"
+            className="px-2.5 py-1 rounded-full border border-[var(--border)] bg-[var(--background)] text-[var(--muted-foreground)] font-medium"
+          >
+            Public · Read-only
+          </span>
+        ) : (
+          <label className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-[var(--border)] bg-[var(--background)] text-[var(--muted-foreground)] hover:text-[var(--foreground)] cursor-pointer select-none transition-colors">
+            <input
+              type="checkbox"
+              name="publishedOnly"
+              checked={publishedOnly}
+              onChange={(event) => onTogglePublishedOnly(event.target.checked)}
+              className="accent-[var(--primary)] rounded"
+            />
+            <span>Published only</span>
+          </label>
+        )}
+
+        {authEnabled && !isOwnerAuthenticated && onOpenOwnerSignIn && (
+          <button
+            type="button"
+            onClick={onOpenOwnerSignIn}
+            data-testid="owner-sign-in-button"
+            className="px-2.5 py-1 rounded-lg border border-[var(--border)] bg-[var(--background)] text-[var(--foreground)] hover:border-[var(--primary)] font-medium transition-colors"
+          >
+            Owner Sign In
+          </button>
+        )}
+
+        {authEnabled && isOwnerAuthenticated && onOwnerSignOut && (
+          <button
+            type="button"
+            onClick={onOwnerSignOut}
+            data-testid="owner-sign-out-button"
+            className="px-2.5 py-1 rounded-lg border border-[var(--success)]/50 bg-[var(--success)]/10 text-[var(--foreground)] hover:border-[var(--primary)] font-medium transition-colors"
+          >
+            Owner Sign Out
+          </button>
+        )}
 
         <button
           type="button"

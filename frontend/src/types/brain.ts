@@ -55,6 +55,13 @@ export interface AiConfig {
   threaderProvider: string;
 }
 
+export interface HealthAuthStatus {
+  status: string;
+  authEnabled: boolean;
+  authenticated: boolean;
+  publishedOnly: boolean;
+}
+
 export interface NeuronEnrichmentResult {
   neuron: Neuron;
   embeddingUpdated: boolean;

@@ -2,13 +2,16 @@ package com.sanathupadhya.mindpalace.api;
 
 import com.sanathupadhya.mindpalace.ai.EmbeddingProvider;
 import com.sanathupadhya.mindpalace.ai.ThreaderProvider;
+import com.sanathupadhya.mindpalace.auth.OwnerAuthContext;
 import com.sanathupadhya.mindpalace.domain.BrainLobe;
 import com.sanathupadhya.mindpalace.domain.FireCascade;
 import com.sanathupadhya.mindpalace.domain.Neuron;
 import com.sanathupadhya.mindpalace.domain.Synapse;
 import com.sanathupadhya.mindpalace.service.BrainService;
 import com.sanathupadhya.mindpalace.service.BrainService.UpdateNeuronCommand;
+import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import org.springframework.http.HttpStatus;
@@ -42,24 +45,36 @@ public class BrainController {
     }
 
     @GetMapping("/health")
-    public Map<String, String> health() {
-        return Map.of("status", "UP");
+    public Map<String, Object> health(HttpServletRequest request) {
+        OwnerAuthContext auth = OwnerAuthContext.from(request);
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("status", "UP");
+        body.put("authEnabled", auth.authEnabled());
+        body.put("authenticated", auth.ownerAuthenticated());
+        body.put("publishedOnly", auth.isReadOnlyVisitor());
+        return body;
     }
 
     @GetMapping("/brain")
-    public BrainSnapshot getBrain(@RequestParam(defaultValue = "false") boolean publishedOnly) {
+    public BrainSnapshot getBrain(
+            @RequestParam(defaultValue = "false") boolean publishedOnly,
+            HttpServletRequest request
+    ) {
+        boolean effectivePublishedOnly = OwnerAuthContext.from(request).effectivePublishedOnly(publishedOnly);
         return new BrainSnapshot(
-                brainService.neurons(publishedOnly),
-                brainService.synapses(publishedOnly)
+                brainService.neurons(effectivePublishedOnly),
+                brainService.synapses(effectivePublishedOnly)
         );
     }
 
     @GetMapping("/brain/fire")
     public ResponseEntity<FireCascade> fireTopic(
             @RequestParam String topic,
-            @RequestParam(defaultValue = "false") boolean publishedOnly
+            @RequestParam(defaultValue = "false") boolean publishedOnly,
+            HttpServletRequest request
     ) {
-        return brainService.fireTopic(topic, publishedOnly)
+        boolean effectivePublishedOnly = OwnerAuthContext.from(request).effectivePublishedOnly(publishedOnly);
+        return brainService.fireTopic(topic, effectivePublishedOnly)
                 .map(ResponseEntity::ok)
                 .orElseGet(() -> ResponseEntity.notFound().build());
     }
@@ -75,14 +90,17 @@ public class BrainController {
     @GetMapping("/neurons")
     public List<Neuron> listNeurons(
             @RequestParam(defaultValue = "false") boolean publishedOnly,
-            @RequestParam(required = false) BrainLobe lobe
+            @RequestParam(required = false) BrainLobe lobe,
+            HttpServletRequest request
     ) {
-        return brainService.neurons(publishedOnly, lobe);
+        boolean effectivePublishedOnly = OwnerAuthContext.from(request).effectivePublishedOnly(publishedOnly);
+        return brainService.neurons(effectivePublishedOnly, lobe);
     }
 
     @GetMapping("/neurons/{id}")
-    public Neuron getNeuron(@PathVariable String id) {
-        return brainService.getNeuron(id);
+    public Neuron getNeuron(@PathVariable String id, HttpServletRequest request) {
+        boolean requirePublished = OwnerAuthContext.from(request).isReadOnlyVisitor();
+        return brainService.getNeuron(id, requirePublished);
     }
 
     @PostMapping("/neurons")
@@ -129,12 +147,14 @@ public class BrainController {
     @GetMapping("/synapses")
     public List<Synapse> listSynapses(
             @RequestParam(required = false) String neuronId,
-            @RequestParam(defaultValue = "false") boolean publishedOnly
+            @RequestParam(defaultValue = "false") boolean publishedOnly,
+            HttpServletRequest request
     ) {
+        boolean effectivePublishedOnly = OwnerAuthContext.from(request).effectivePublishedOnly(publishedOnly);
         if (neuronId != null && !neuronId.isBlank()) {
-            return brainService.synapsesForNeuron(neuronId.trim(), publishedOnly);
+            return brainService.synapsesForNeuron(neuronId.trim(), effectivePublishedOnly);
         }
-        return brainService.synapses(publishedOnly);
+        return brainService.synapses(effectivePublishedOnly);
     }
 
     @PostMapping("/synapses")

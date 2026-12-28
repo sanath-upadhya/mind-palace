@@ -60,24 +60,46 @@ public class RecallService {
 
     @Transactional
     public RecallAnswerResult submitAnswer(String promptId, String guessedNeuronId, boolean publishedOnly) {
+        return submitAnswer(promptId, guessedNeuronId, publishedOnly, true);
+    }
+
+    @Transactional
+    public RecallAnswerResult submitAnswer(
+            String promptId,
+            String guessedNeuronId,
+            boolean publishedOnly,
+            boolean persistAttempt
+    ) {
         Instant now = clock.instant();
         RecallPrompt existing = recallRepository.findById(promptId)
                 .orElseThrow(() -> new ResourceNotFoundException("Recall prompt not found: " + promptId));
         Neuron guessed = neuronRepository.findById(guessedNeuronId)
                 .orElseThrow(() -> new ResourceNotFoundException("Neuron not found: " + guessedNeuronId));
 
+        if (!persistAttempt) {
+            if (!guessed.published()) {
+                throw new ResourceNotFoundException("Neuron not found: " + guessedNeuronId);
+            }
+            Neuron answerNeuron = neuronRepository.findById(existing.answerNeuronId()).orElse(null);
+            if (answerNeuron == null || !answerNeuron.published()) {
+                throw new ResourceNotFoundException("Recall prompt not found: " + promptId);
+            }
+        }
+
         boolean correct = existing.answerNeuronId().equals(guessed.id());
         RecallPrompt updated = RecallMasteryCalculator.evaluate(existing, correct, now);
 
-        recallRepository.updateReviewState(updated);
-        recallRepository.recordAttempt(
-                updated.id(),
-                guessed.id(),
-                correct,
-                updated.streak(),
-                updated.masteryScore(),
-                now
-        );
+        if (persistAttempt) {
+            recallRepository.updateReviewState(updated);
+            recallRepository.recordAttempt(
+                    updated.id(),
+                    guessed.id(),
+                    correct,
+                    updated.streak(),
+                    updated.masteryScore(),
+                    now
+            );
+        }
 
         FireCascade cascade = null;
         String feedback;

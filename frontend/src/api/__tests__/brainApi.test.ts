@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   BrainApiError,
+  OWNER_TOKEN_STORAGE_KEY,
+  clearOwnerToken,
   createNeuron,
   createRecallPrompt,
   createSynapse,
@@ -10,17 +12,22 @@ import {
   fetchAiConfig,
   fetchBrainSnapshot,
   fetchFireCascade,
+  fetchHealthStatus,
   fetchNextRecallChallenge,
   fetchRecallStats,
+  getOwnerToken,
   runBatchEnrichment,
+  setOwnerToken,
   submitRecallAnswer,
   updateNeuron,
+  verifyOwnerToken,
 } from '../brainApi';
 import { computeCascade } from '../../lib/cascade';
 import { TEST_NEURONS, TEST_SNAPSHOT, TEST_SYNAPSES } from '../../test/fixtures';
 
 describe('brainApi client', () => {
   afterEach(() => {
+    clearOwnerToken();
     vi.restoreAllMocks();
   });
 
@@ -387,5 +394,76 @@ describe('brainApi client', () => {
       '/api/enrichment/poker',
       expect.objectContaining({ method: 'POST' }),
     );
+  });
+
+  it('stores owner token in sessionStorage (with memory fallback), attaches Authorization Bearer header, and verifies tokens', async () => {
+    const fetchMock = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            status: 'UP',
+            authEnabled: true,
+            authenticated: false,
+            publishedOnly: true,
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        ),
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ authEnabled: true, authenticated: true }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify(TEST_SNAPSHOT), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+      );
+
+    const health = await fetchHealthStatus();
+    expect(health).toEqual({
+      status: 'UP',
+      authEnabled: true,
+      authenticated: false,
+      publishedOnly: true,
+    });
+
+    // verifyOwnerToken sends candidate Bearer token without mutating sessionStorage prematurely
+    const verified = await verifyOwnerToken('  owner-token-secret  ');
+    expect(verified).toEqual({ authEnabled: true, authenticated: true });
+    expect(getOwnerToken()).toBeNull();
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      2,
+      '/api/auth/verify',
+      expect.objectContaining({
+        headers: expect.objectContaining({
+          Authorization: 'Bearer owner-token-secret',
+        }),
+      }),
+    );
+
+    setOwnerToken('  owner-token-secret  ');
+    expect(window.sessionStorage.getItem(OWNER_TOKEN_STORAGE_KEY)).toBe(
+      'owner-token-secret',
+    );
+    expect(getOwnerToken()).toBe('owner-token-secret');
+
+    await fetchBrainSnapshot();
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      3,
+      '/api/brain?publishedOnly=false',
+      expect.objectContaining({
+        headers: expect.objectContaining({
+          Authorization: 'Bearer owner-token-secret',
+        }),
+      }),
+    );
+
+    clearOwnerToken();
+    expect(getOwnerToken()).toBeNull();
+    expect(window.sessionStorage.getItem(OWNER_TOKEN_STORAGE_KEY)).toBeNull();
   });
 });
