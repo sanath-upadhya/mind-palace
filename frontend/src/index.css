@@ -11,6 +11,7 @@
   --primary: #38bdf8;
   --primary-foreground: #082f49;
   --success: #22c55e;
+  --warning: #f59e0b;
   --error: #f43f5e;
   --chart-1: #fb7185;
   --chart-2: #38bdf8;
@@ -30,6 +31,7 @@
   --primary: #0284c7;
   --primary-foreground: #ffffff;
   --success: #16a34a;
+  --warning: #d97706;
   --error: #e11d48;
   --chart-1: #e11d48;
   --chart-2: #0284c7;
@@ -54,6 +56,17 @@ body {
 :where(a, button, input, select, textarea):focus-visible {
   outline: 2px solid var(--primary);
   outline-offset: 2px;
+}
+
+dialog:modal {
+  overscroll-behavior: contain;
+}
+
+dialog::backdrop {
+  overflow: hidden;
+  overscroll-behavior: contain;
+  background-color: rgba(2, 6, 23, 0.72);
+  backdrop-filter: blur(2px);
 }
 
 .visually-hidden:where(:not(:focus-within, :active)) {

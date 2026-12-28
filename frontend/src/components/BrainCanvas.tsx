@@ -13,12 +13,19 @@ import {
   indexCascade,
 } from '../lib/cascade';
 import { BRAIN_LOBES, BRAIN_LOBE_ORDER } from '../types/brain';
-import type { BrainLobe, FireCascade, Neuron, Synapse } from '../types/brain';
+import type {
+  BrainLobe,
+  FireCascade,
+  Neuron,
+  Synapse,
+  WorkspaceMode,
+} from '../types/brain';
 
 export interface BrainCanvasProps {
   neurons: readonly Neuron[];
   synapses: readonly Synapse[];
   cascade: FireCascade | null;
+  mode?: WorkspaceMode;
   statusReadout: string;
   waveNonce: number;
   motionPaused: boolean;
@@ -60,6 +67,7 @@ export function BrainCanvas({
   neurons,
   synapses,
   cascade,
+  mode = 'trigger',
   statusReadout,
   waveNonce,
   motionPaused,
@@ -364,9 +372,13 @@ export function BrainCanvas({
         }
 
         // Core neuron soma
+        const isRecallCandidateView = mode === 'recall' && !cascade;
         ctx.beginPath();
         ctx.arc(neuron.x, y, radius, 0, Math.PI * 2);
-        if (isOrigin || isLit) {
+        if (isRecallCandidateView) {
+          ctx.fillStyle = isHovered ? primaryCol : lobeCol;
+          ctx.globalAlpha = isHovered ? 1 : 0.76;
+        } else if (isOrigin || isLit) {
           ctx.fillStyle = lobeCol;
           ctx.globalAlpha = hopInfo?.hop === 2 ? 0.88 : 1;
         } else if (isHovered) {
@@ -389,9 +401,10 @@ export function BrainCanvas({
         const isPrimaryLabel = isOrigin || (isLit && hopInfo?.hop === 1);
         ctx.font = `${isPrimaryLabel ? '600' : '500'} 12px system-ui, -apple-system, sans-serif`;
         ctx.textAlign = 'center';
-        ctx.fillStyle = isOrigin || isLit || isHovered ? fgCol : mutedCol;
+        ctx.fillStyle =
+          isRecallCandidateView || isOrigin || isLit || isHovered ? fgCol : mutedCol;
         ctx.globalAlpha =
-          isOrigin || isLit || isHovered
+          isRecallCandidateView || isOrigin || isLit || isHovered
             ? isLit && hopInfo?.hop === 2
               ? 0.86
               : 1
@@ -402,7 +415,18 @@ export function BrainCanvas({
 
       ctx.restore();
     },
-    [cascade, edgeMap, hoveredId, isLightTheme, neurons, neuronsById, nodeMap, reduceMotion, synapses],
+    [
+      cascade,
+      edgeMap,
+      hoveredId,
+      isLightTheme,
+      mode,
+      neurons,
+      neuronsById,
+      nodeMap,
+      reduceMotion,
+      synapses,
+    ],
   );
 
   useEffect(() => {
@@ -533,7 +557,8 @@ export function BrainCanvas({
               onBlur={() => setTooltip(null)}
               onClick={() => onSelectNeuron(neuron)}
             >
-              Fire {neuron.title} ({BRAIN_LOBES[neuron.lobe].shortLabel})
+              {mode === 'recall' ? 'Answer with' : 'Fire'} {neuron.title} (
+              {BRAIN_LOBES[neuron.lobe].shortLabel})
             </button>
           ))}
         </div>
@@ -579,7 +604,11 @@ export function BrainCanvas({
           <span>◉ Hop 1 (Direct trigger)</span>
           <span>○ Hop 2 (Secondary echo)</span>
         </span>
-        <span>Click any neuron to fire from it</span>
+        <span>
+          {mode === 'recall'
+            ? 'Click or select the matching neuron to answer'
+            : 'Click any neuron to fire from it'}
+        </span>
       </div>
     </div>
   );

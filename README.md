@@ -10,7 +10,7 @@ A personal digital **Mind Palace** modeled as a living human brain. Every topic,
 | Path | Contents |
 |---|---|
 | `backend/` | API, graph/synapse store, Active Recall engine, and pluggable AI indexer interface (Java 21 + Spring Boot + PostgreSQL/`pgvector`, or Python/FastAPI) |
-| `frontend/` | Interactive brain UI & Recall Challenge mode (React + TypeScript + Canvas/WebGL) |
+| `frontend/` | Interactive brain UI, Active Recall Challenge mode, `+ Capture` note modal, neuron CRUD, and manual synapse wiring (React + TypeScript + Canvas) |
 | `docs/` | Spec, architecture notes, and interactive mockups |
 
 ## AI Without Overloading the VPS

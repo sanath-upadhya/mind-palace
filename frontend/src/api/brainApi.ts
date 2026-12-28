@@ -1,13 +1,33 @@
-import type { AiConfig, BrainSnapshot, FireCascade } from '../types/brain';
+import type {
+  AiConfig,
+  BrainSnapshot,
+  CreateNeuronPayload,
+  CreateRecallPromptPayload,
+  CreateSynapsePayload,
+  FireCascade,
+  Neuron,
+  NextRecallChallenge,
+  RecallAnswerResult,
+  RecallPrompt,
+  RecallStats,
+  SubmitRecallAnswerPayload,
+  Synapse,
+  UpdateNeuronPayload,
+} from '../types/brain';
 
 export class BrainApiError extends Error {
   public readonly status?: number;
+  public readonly detail?: string;
   public readonly isNetworkError: boolean;
 
-  constructor(message: string, options?: { status?: number; isNetworkError?: boolean }) {
+  constructor(
+    message: string,
+    options?: { status?: number; detail?: string; isNetworkError?: boolean },
+  ) {
     super(message);
     this.name = 'BrainApiError';
     this.status = options?.status;
+    this.detail = options?.detail;
     this.isNetworkError = options?.isNetworkError ?? false;
   }
 }
@@ -18,6 +38,8 @@ export interface ApiRequestOptions {
   signal?: AbortSignal;
 }
 
+export type MutationRequestOptions = Omit<ApiRequestOptions, 'publishedOnly'>;
+
 function resolveApiBaseUrl(override?: string): string {
   const raw = override ?? (import.meta.env.VITE_API_BASE_URL as string | undefined) ?? '';
   return raw.endsWith('/') ? raw.slice(0, -1) : raw;
@@ -25,16 +47,29 @@ function resolveApiBaseUrl(override?: string): string {
 
 async function requestJson<T>(
   path: string,
-  options?: { baseUrl?: string; signal?: AbortSignal; allow404?: boolean },
+  options?: {
+    method?: 'GET' | 'POST' | 'PATCH' | 'DELETE';
+    body?: unknown;
+    baseUrl?: string;
+    signal?: AbortSignal;
+    allow404?: boolean;
+  },
 ): Promise<T | null> {
   const url = `${resolveApiBaseUrl(options?.baseUrl)}${path}`;
+  const method = options?.method ?? 'GET';
+  const headers: Record<string, string> = {
+    Accept: 'application/json',
+  };
+  if (options?.body !== undefined) {
+    headers['Content-Type'] = 'application/json';
+  }
+
   let response: Response;
   try {
     response = await fetch(url, {
-      method: 'GET',
-      headers: {
-        Accept: 'application/json',
-      },
+      method,
+      headers,
+      body: options?.body !== undefined ? JSON.stringify(options.body) : undefined,
       signal: options?.signal,
     });
   } catch (err) {
@@ -44,7 +79,7 @@ async function requestJson<T>(
     const detail = err instanceof Error ? err.message : 'Network error';
     throw new BrainApiError(
       `Could not reach Mind Palace backend (${detail}). Ensure the Spring Boot server is running on port 8080.`,
-      { isNetworkError: true },
+      { detail, isNetworkError: true },
     );
   }
 
@@ -66,8 +101,16 @@ async function requestJson<T>(
     }
     throw new BrainApiError(
       `Backend request to ${path} failed (${errorDetail}).`,
-      { status: response.status, isNetworkError: false },
+      {
+        status: response.status,
+        detail: errorDetail,
+        isNetworkError: false,
+      },
     );
+  }
+
+  if (response.status === 204) {
+    return null;
   }
 
   return (await response.json()) as T;
@@ -109,7 +152,7 @@ export async function fetchFireCascade(
 }
 
 export async function fetchAiConfig(
-  options?: Omit<ApiRequestOptions, 'publishedOnly'>,
+  options?: MutationRequestOptions,
 ): Promise<AiConfig> {
   const data = await requestJson<AiConfig>('/api/brain/ai-config', {
     baseUrl: options?.baseUrl,
@@ -119,4 +162,164 @@ export async function fetchAiConfig(
     embeddingProvider: data?.embeddingProvider ?? 'unknown',
     threaderProvider: data?.threaderProvider ?? 'unknown',
   };
+}
+
+export async function createNeuron(
+  payload: CreateNeuronPayload,
+  options?: MutationRequestOptions,
+): Promise<Neuron> {
+  const data = await requestJson<Neuron>('/api/neurons', {
+    method: 'POST',
+    body: payload,
+    baseUrl: options?.baseUrl,
+    signal: options?.signal,
+  });
+  if (!data) {
+    throw new BrainApiError('Backend returned an empty response when creating neuron.');
+  }
+  return data;
+}
+
+export async function updateNeuron(
+  id: string,
+  payload: UpdateNeuronPayload,
+  options?: MutationRequestOptions,
+): Promise<Neuron> {
+  const data = await requestJson<Neuron>(`/api/neurons/${encodeURIComponent(id)}`, {
+    method: 'PATCH',
+    body: payload,
+    baseUrl: options?.baseUrl,
+    signal: options?.signal,
+  });
+  if (!data) {
+    throw new BrainApiError('Backend returned an empty response when updating neuron.');
+  }
+  return data;
+}
+
+export async function deleteNeuron(
+  id: string,
+  options?: MutationRequestOptions,
+): Promise<void> {
+  await requestJson<null>(`/api/neurons/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+    baseUrl: options?.baseUrl,
+    signal: options?.signal,
+  });
+}
+
+export async function createSynapse(
+  payload: CreateSynapsePayload,
+  options?: MutationRequestOptions,
+): Promise<Synapse> {
+  const data = await requestJson<Synapse>('/api/synapses', {
+    method: 'POST',
+    body: payload,
+    baseUrl: options?.baseUrl,
+    signal: options?.signal,
+  });
+  if (!data) {
+    throw new BrainApiError('Backend returned an empty response when creating synapse.');
+  }
+  return data;
+}
+
+export async function deleteSynapse(
+  sourceId: string,
+  targetId: string,
+  options?: MutationRequestOptions,
+): Promise<void> {
+  const params = new URLSearchParams({
+    sourceId: sourceId.trim(),
+    targetId: targetId.trim(),
+  });
+  await requestJson<null>(`/api/synapses?${params.toString()}`, {
+    method: 'DELETE',
+    baseUrl: options?.baseUrl,
+    signal: options?.signal,
+  });
+}
+
+export async function fetchNextRecallChallenge(
+  options?: ApiRequestOptions & { excludePromptId?: string | null },
+): Promise<NextRecallChallenge | null> {
+  const publishedOnly = options?.publishedOnly ?? false;
+  const params = new URLSearchParams({
+    publishedOnly: String(publishedOnly),
+  });
+  if (options?.excludePromptId && options.excludePromptId.trim()) {
+    params.set('excludePromptId', options.excludePromptId.trim());
+  }
+  return requestJson<NextRecallChallenge>(`/api/recall/next?${params.toString()}`, {
+    baseUrl: options?.baseUrl,
+    signal: options?.signal,
+    allow404: true,
+  });
+}
+
+export async function submitRecallAnswer(
+  payload: SubmitRecallAnswerPayload,
+  options?: ApiRequestOptions,
+): Promise<RecallAnswerResult> {
+  const publishedOnly = options?.publishedOnly ?? false;
+  const params = new URLSearchParams({
+    publishedOnly: String(publishedOnly),
+  });
+  const data = await requestJson<RecallAnswerResult>(
+    `/api/recall/answer?${params.toString()}`,
+    {
+      method: 'POST',
+      body: payload,
+      baseUrl: options?.baseUrl,
+      signal: options?.signal,
+    },
+  );
+  if (!data) {
+    throw new BrainApiError(
+      'Backend returned an empty response when submitting recall answer.',
+    );
+  }
+  return data;
+}
+
+export async function fetchRecallStats(
+  options?: ApiRequestOptions,
+): Promise<RecallStats> {
+  const publishedOnly = options?.publishedOnly ?? false;
+  const params = new URLSearchParams({
+    publishedOnly: String(publishedOnly),
+  });
+  const data = await requestJson<RecallStats>(`/api/recall/stats?${params.toString()}`, {
+    baseUrl: options?.baseUrl,
+    signal: options?.signal,
+  });
+  return (
+    data ?? {
+      totalPrompts: 0,
+      masteredPrompts: 0,
+      duePrompts: 0,
+      averageMastery: 0,
+      currentGlobalStreak: 0,
+      totalAttempts: 0,
+      totalCorrect: 0,
+    }
+  );
+}
+
+export async function createRecallPrompt(
+  payload: CreateRecallPromptPayload,
+  options?: MutationRequestOptions,
+): Promise<RecallPrompt> {
+  const data = await requestJson<RecallPrompt>('/api/recall/prompts', {
+    method: 'POST',
+    body: payload,
+    baseUrl: options?.baseUrl,
+    signal: options?.signal,
+  });
+  if (!data) {
+    throw new BrainApiError(
+      'Backend returned an empty response when creating recall prompt.',
+    );
+  }
+  return data;
 }

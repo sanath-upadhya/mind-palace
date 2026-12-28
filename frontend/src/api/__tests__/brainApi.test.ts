@@ -1,9 +1,18 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   BrainApiError,
+  createNeuron,
+  createRecallPrompt,
+  createSynapse,
+  deleteNeuron,
+  deleteSynapse,
   fetchAiConfig,
   fetchBrainSnapshot,
   fetchFireCascade,
+  fetchNextRecallChallenge,
+  fetchRecallStats,
+  submitRecallAnswer,
+  updateNeuron,
 } from '../brainApi';
 import { computeCascade } from '../../lib/cascade';
 import { TEST_NEURONS, TEST_SNAPSHOT, TEST_SYNAPSES } from '../../test/fixtures';
@@ -76,6 +85,234 @@ describe('brainApi client', () => {
       embeddingProvider: 'precomputed',
       threaderProvider: 'ollama',
     });
+  });
+
+  it('creates, updates, and deletes neurons cleanly (handling 204 No Content)', async () => {
+    const createdNeuron = {
+      ...TEST_NEURONS[0],
+      id: 'bayesian',
+      label: 'Bayes',
+      title: 'Bayesian Updating',
+      enrichmentStatus: 'PENDING' as const,
+    };
+
+    const fetchMock = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify(createdNeuron), {
+          status: 201,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ ...createdNeuron, published: false }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+      )
+      .mockResolvedValueOnce(new Response(null, { status: 204 }));
+
+    const created = await createNeuron({
+      label: 'Bayes',
+      title: 'Bayesian Updating',
+      summary: 'Update beliefs proportionally to likelihood.',
+      lobe: 'FRONTAL',
+      tags: ['bayes'],
+      sourceType: 'concept',
+      sourceUrl: null,
+      published: true,
+    });
+    expect(created.id).toBe('bayesian');
+    expect(created.enrichmentStatus).toBe('PENDING');
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      1,
+      '/api/neurons',
+      expect.objectContaining({ method: 'POST' }),
+    );
+
+    const updated = await updateNeuron('bayesian', { published: false });
+    expect(updated.published).toBe(false);
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      2,
+      '/api/neurons/bayesian',
+      expect.objectContaining({ method: 'PATCH' }),
+    );
+
+    await expect(deleteNeuron('bayesian')).resolves.toBeUndefined();
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      3,
+      '/api/neurons/bayesian',
+      expect.objectContaining({ method: 'DELETE' }),
+    );
+  });
+
+  it('creates and deletes manual synapses and surfaces 409 Conflict detail on duplicates', async () => {
+    const newSynapse = {
+      sourceId: 'poker',
+      targetId: 'cricket',
+      weight: 0.85,
+      kind: 'Model',
+      explanation: 'Both evaluate expected value across uncertain outcomes.',
+    };
+
+    const fetchMock = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify(newSynapse), {
+          status: 201,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            status: 409,
+            error: 'Conflict',
+            message: 'Synapse already exists between poker and cricket',
+          }),
+          {
+            status: 409,
+            headers: { 'Content-Type': 'application/json' },
+          },
+        ),
+      )
+      .mockResolvedValueOnce(new Response(null, { status: 204 }));
+
+    const created = await createSynapse(newSynapse);
+    expect(created).toEqual(newSynapse);
+
+    await expect(createSynapse(newSynapse)).rejects.toMatchObject({
+      name: 'BrainApiError',
+      status: 409,
+      detail: 'Synapse already exists between poker and cricket',
+    } satisfies Partial<BrainApiError>);
+
+    await expect(deleteSynapse('poker', 'cricket')).resolves.toBeUndefined();
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      3,
+      '/api/synapses?sourceId=poker&targetId=cricket',
+      expect.objectContaining({ method: 'DELETE' }),
+    );
+  });
+
+  it('calls Active Recall next, answer, stats, and prompt creation endpoints', async () => {
+    const statsPayload = {
+      totalPrompts: 4,
+      masteredPrompts: 1,
+      duePrompts: 3,
+      averageMastery: 0.45,
+      currentGlobalStreak: 2,
+      totalAttempts: 5,
+      totalCorrect: 4,
+    };
+
+    const nextPayload = {
+      promptId: 'recall-1',
+      prompt: 'Which systems neuron breaks vote-split symmetry with randomized timeouts?',
+      hint: 'Check the Parietal lobe.',
+      streak: 1,
+      bestStreak: 2,
+      attempts: 2,
+      correctCount: 1,
+      masteryScore: 0.5,
+      lastReviewedAt: null,
+      nextReviewAt: null,
+      stats: statsPayload,
+    };
+
+    const answerPayload = {
+      ...nextPayload,
+      correct: true,
+      guessedNeuronId: 'raft',
+      expectedNeuronId: 'raft',
+      feedback: 'Correct! Raft / Quorum Consensus fired right on cue.',
+      streak: 2,
+      bestStreak: 2,
+      cascade: computeCascade(TEST_NEURONS[3], TEST_NEURONS, TEST_SYNAPSES),
+    };
+
+    const createdPrompt = {
+      id: 'recall-new',
+      prompt: 'Custom clue',
+      answerNeuronId: 'poker',
+      hint: 'Check Frontal lobe',
+      streak: 0,
+      bestStreak: 0,
+      attempts: 0,
+      correctCount: 0,
+      masteryScore: 0,
+      lastReviewedAt: null,
+      nextReviewAt: null,
+    };
+
+    const fetchMock = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify(nextPayload), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+      )
+      .mockResolvedValueOnce(new Response('', { status: 404 }))
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify(answerPayload), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify(statsPayload), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify(createdPrompt), {
+          status: 201,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+      );
+
+    const next = await fetchNextRecallChallenge({
+      publishedOnly: true,
+      excludePromptId: 'recall-0',
+    });
+    expect(next?.promptId).toBe('recall-1');
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      1,
+      '/api/recall/next?publishedOnly=true&excludePromptId=recall-0',
+      expect.objectContaining({ method: 'GET' }),
+    );
+
+    const emptyNext = await fetchNextRecallChallenge();
+    expect(emptyNext).toBeNull();
+
+    const answer = await submitRecallAnswer(
+      { promptId: 'recall-1', neuronId: 'raft' },
+      { publishedOnly: true },
+    );
+    expect(answer.correct).toBe(true);
+    expect(answer.cascade?.origin.id).toBe('raft');
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      3,
+      '/api/recall/answer?publishedOnly=true',
+      expect.objectContaining({ method: 'POST' }),
+    );
+
+    const stats = await fetchRecallStats({ publishedOnly: false });
+    expect(stats.currentGlobalStreak).toBe(2);
+
+    const created = await createRecallPrompt({
+      prompt: 'Custom clue',
+      answerNeuronId: 'poker',
+      hint: 'Check Frontal lobe',
+    });
+    expect(created.id).toBe('recall-new');
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      5,
+      '/api/recall/prompts',
+      expect.objectContaining({ method: 'POST' }),
+    );
   });
 
   it('wraps network failures and HTTP 5xx responses into BrainApiError', async () => {
