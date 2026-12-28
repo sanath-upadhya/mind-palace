@@ -17,6 +17,7 @@ import java.util.Optional;
 import java.util.UUID;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 /**
  * PostgreSQL-backed service managing neurons, weighted synapses, and firing cascades.
@@ -28,17 +29,23 @@ public class BrainService {
     private final SynapseRepository synapseRepository;
     private final EmbeddingProvider embeddingProvider;
     private final ThreaderProvider threaderProvider;
+    private final EnrichmentService enrichmentService;
+    private final TransactionTemplate transactionTemplate;
 
     public BrainService(
             NeuronRepository neuronRepository,
             SynapseRepository synapseRepository,
             EmbeddingProvider embeddingProvider,
-            ThreaderProvider threaderProvider
+            ThreaderProvider threaderProvider,
+            EnrichmentService enrichmentService,
+            TransactionTemplate transactionTemplate
     ) {
         this.neuronRepository = neuronRepository;
         this.synapseRepository = synapseRepository;
         this.embeddingProvider = embeddingProvider;
         this.threaderProvider = threaderProvider;
+        this.enrichmentService = enrichmentService;
+        this.transactionTemplate = transactionTemplate;
     }
 
     public List<Neuron> neurons(boolean publishedOnly) {
@@ -71,7 +78,6 @@ public class BrainService {
                 .map(origin -> CascadeEngine.fire(origin, pool, synapseRepository.findAll(publishedOnly)));
     }
 
-    @Transactional
     public Neuron addNeuron(
             String label,
             String title,
@@ -82,34 +88,42 @@ public class BrainService {
             String sourceUrl,
             boolean published
     ) {
-        String id = generateId(label);
-        long sameLobeCount = neuronRepository.countByLobe(lobe);
-        // Deterministic spiral-like placement near the lobe anchor until auto-layout lands in UI
-        double angle = sameLobeCount * 1.15;
-        double radius = 18.0 + (sameLobeCount % 4) * 14.0;
-        double x = Math.round((lobe.anchorX() + Math.cos(angle) * radius) * 10.0) / 10.0;
-        double y = Math.round((lobe.anchorY() + Math.sin(angle) * radius) * 10.0) / 10.0;
+        Neuron inserted = transactionTemplate.execute(txStatus -> {
+            String id = generateId(label);
+            long sameLobeCount = neuronRepository.countByLobe(lobe);
+            // Deterministic spiral-like placement near the lobe anchor until auto-layout lands in UI
+            double angle = sameLobeCount * 1.15;
+            double radius = 18.0 + (sameLobeCount % 4) * 14.0;
+            double x = Math.round((lobe.anchorX() + Math.cos(angle) * radius) * 10.0) / 10.0;
+            double y = Math.round((lobe.anchorY() + Math.sin(angle) * radius) * 10.0) / 10.0;
 
-        EnrichmentStatus status = switch (effectiveEnrichmentMode()) {
-            case PRECOMPUTED -> EnrichmentStatus.MANUAL;
-            case OLLAMA, API -> EnrichmentStatus.PENDING;
-        };
+            EnrichmentStatus status = switch (effectiveEnrichmentMode()) {
+                case PRECOMPUTED -> EnrichmentStatus.MANUAL;
+                case OLLAMA, API -> EnrichmentStatus.PENDING;
+            };
 
-        Neuron created = new Neuron(
-                id,
-                label.trim(),
-                (title == null || title.isBlank()) ? label.trim() : title.trim(),
-                summary.trim(),
-                lobe,
-                x,
-                y,
-                normalizeTags(tags),
-                normalizeSourceType(sourceType),
-                normalizeOptionalUrl(sourceUrl),
-                published,
-                status
-        );
-        return neuronRepository.insert(created);
+            Neuron created = new Neuron(
+                    id,
+                    label.trim(),
+                    (title == null || title.isBlank()) ? label.trim() : title.trim(),
+                    summary.trim(),
+                    lobe,
+                    x,
+                    y,
+                    normalizeTags(tags),
+                    normalizeSourceType(sourceType),
+                    normalizeOptionalUrl(sourceUrl),
+                    published,
+                    status
+            );
+            return neuronRepository.insert(created);
+        });
+
+        Objects.requireNonNull(inserted, "Inserted neuron must not be null");
+        if (enrichmentService.isAutoEnrichOnCaptureEnabled()) {
+            return enrichmentService.tryEnrichOnCapture(inserted);
+        }
+        return inserted;
     }
 
     @Transactional

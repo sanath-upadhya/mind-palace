@@ -55,6 +55,29 @@ export interface AiConfig {
   threaderProvider: string;
 }
 
+export interface NeuronEnrichmentResult {
+  neuron: Neuron;
+  embeddingUpdated: boolean;
+  candidatesEvaluated: number;
+  createdSynapses: Synapse[];
+}
+
+export interface EnrichmentFailure {
+  neuronId: string;
+  error: string;
+}
+
+export interface BatchEnrichmentResult {
+  embeddingProvider: string;
+  threaderProvider: string;
+  totalPending: number;
+  enrichedCount: number;
+  failedCount: number;
+  synapsesCreated: number;
+  results: NeuronEnrichmentResult[];
+  failures: EnrichmentFailure[];
+}
+
 export interface LobeMeta {
   key: BrainLobe;
   label: string;

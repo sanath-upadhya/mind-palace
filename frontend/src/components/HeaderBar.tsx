@@ -5,6 +5,9 @@ export interface HeaderBarProps {
   synapseCount: number;
   isLoaded: boolean;
   aiConfig: AiConfig | null;
+  pendingCount?: number;
+  isEnriching?: boolean;
+  onEnrichPending?: () => void;
   mode: WorkspaceMode;
   onChangeMode: (mode: WorkspaceMode) => void;
   onOpenCapture: () => void;
@@ -21,11 +24,23 @@ function formatAiBadge(aiConfig: AiConfig): string {
   return `AI: ${aiConfig.embeddingProvider} / ${aiConfig.threaderProvider}`;
 }
 
+function hasLiveEnrichmentProvider(aiConfig: AiConfig | null): boolean {
+  if (!aiConfig) {
+    return false;
+  }
+  const isLive = (provider: string) =>
+    provider !== 'precomputed' && provider !== 'unknown' && provider.trim().length > 0;
+  return isLive(aiConfig.embeddingProvider) || isLive(aiConfig.threaderProvider);
+}
+
 export function HeaderBar({
   neuronCount,
   synapseCount,
   isLoaded,
   aiConfig,
+  pendingCount = 0,
+  isEnriching = false,
+  onEnrichPending,
   mode,
   onChangeMode,
   onOpenCapture,
@@ -34,6 +49,9 @@ export function HeaderBar({
   isLightTheme,
   onToggleTheme,
 }: HeaderBarProps) {
+  const showEnrichPending =
+    pendingCount > 0 && hasLiveEnrichmentProvider(aiConfig) && Boolean(onEnrichPending);
+
   return (
     <header className="border-b border-[var(--border)] bg-[var(--card)] px-4 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-3 sticky top-0 z-20">
       <div className="flex items-center gap-3 min-w-0">
@@ -107,6 +125,20 @@ export function HeaderBar({
         >
           + Capture
         </button>
+
+        {showEnrichPending && (
+          <button
+            type="button"
+            onClick={onEnrichPending}
+            disabled={isEnriching}
+            data-testid="enrich-pending-button"
+            className="px-2.5 py-1 rounded-full border border-[var(--warning)]/60 bg-[var(--warning)]/15 text-[var(--warning)] font-semibold hover:bg-[var(--warning)]/25 disabled:opacity-60 disabled:cursor-not-allowed transition-colors"
+          >
+            {isEnriching
+              ? `Enriching (${pendingCount})…`
+              : `Enrich Pending (${pendingCount})`}
+          </button>
+        )}
 
         {aiConfig && (
           <span

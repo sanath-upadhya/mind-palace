@@ -29,3 +29,4 @@ mindpalace:
       base-url: ${AI_API_BASE_URL:https://generativelanguage.googleapis.com}
       api-key: ${AI_API_KEY:}
       model: ${AI_API_MODEL:gemini-2.5-flash}
+      embed-model: ${AI_API_EMBED_MODEL:}

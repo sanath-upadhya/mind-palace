@@ -62,5 +62,14 @@ class AiProviderModeIntegrationTest extends AbstractPostgresIntegrationTest {
                                 """))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.enrichmentStatus").value("PENDING"));
+
+        // Invoking enrichment when threaderProvider=api has no AI_API_KEY fails cleanly with a clear error
+        mockMvc.perform(post("/api/enrichment/run"))
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(jsonPath("$.message").value(org.hamcrest.Matchers.containsString("AI_API_KEY is missing")));
+
+        mockMvc.perform(post("/api/enrichment/b-trees"))
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(jsonPath("$.message").value(org.hamcrest.Matchers.containsString("AI_API_KEY is missing")));
     }
 }

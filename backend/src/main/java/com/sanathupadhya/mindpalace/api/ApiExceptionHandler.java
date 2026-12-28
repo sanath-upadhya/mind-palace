@@ -1,5 +1,7 @@
 package com.sanathupadhya.mindpalace.api;
 
+import com.sanathupadhya.mindpalace.ai.AiConfigurationException;
+import com.sanathupadhya.mindpalace.ai.AiProviderException;
 import com.sanathupadhya.mindpalace.service.ConflictException;
 import com.sanathupadhya.mindpalace.service.ResourceNotFoundException;
 import java.time.Instant;
@@ -30,6 +32,16 @@ public class ApiExceptionHandler {
     @ExceptionHandler(IllegalArgumentException.class)
     public ResponseEntity<ApiError> handleBadRequest(IllegalArgumentException ex) {
         return build(HttpStatus.BAD_REQUEST, ex.getMessage());
+    }
+
+    @ExceptionHandler(AiConfigurationException.class)
+    public ResponseEntity<ApiError> handleAiConfiguration(AiConfigurationException ex) {
+        return build(HttpStatus.SERVICE_UNAVAILABLE, ex.getMessage());
+    }
+
+    @ExceptionHandler(AiProviderException.class)
+    public ResponseEntity<ApiError> handleAiProviderFailure(AiProviderException ex) {
+        return build(HttpStatus.BAD_GATEWAY, ex.getMessage());
     }
 
     @ExceptionHandler(MethodArgumentNotValidException.class)
