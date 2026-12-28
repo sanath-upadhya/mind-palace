@@ -109,6 +109,133 @@ export const BRAIN_LOBES: Record<BrainLobe, LobeMeta> = {
   },
 };
 
+export type WorkspaceMode = 'trigger' | 'recall';
+
+export interface RecallStats {
+  totalPrompts: number;
+  masteredPrompts: number;
+  duePrompts: number;
+  averageMastery: number;
+  currentGlobalStreak: number;
+  totalAttempts: number;
+  totalCorrect: number;
+}
+
+export interface RecallPrompt {
+  id: string;
+  prompt: string;
+  answerNeuronId: string;
+  hint: string;
+  streak: number;
+  bestStreak: number;
+  attempts: number;
+  correctCount: number;
+  masteryScore: number;
+  lastReviewedAt: string | null;
+  nextReviewAt: string | null;
+}
+
+export interface NextRecallChallenge {
+  promptId: string;
+  prompt: string;
+  hint: string;
+  streak: number;
+  bestStreak: number;
+  attempts: number;
+  correctCount: number;
+  masteryScore: number;
+  lastReviewedAt: string | null;
+  nextReviewAt: string | null;
+  stats: RecallStats;
+}
+
+export interface RecallAnswerResult {
+  promptId: string;
+  correct: boolean;
+  guessedNeuronId: string;
+  expectedNeuronId: string | null;
+  hint: string;
+  feedback: string;
+  streak: number;
+  bestStreak: number;
+  attempts: number;
+  correctCount: number;
+  masteryScore: number;
+  lastReviewedAt: string | null;
+  nextReviewAt: string | null;
+  cascade: FireCascade | null;
+  stats: RecallStats;
+}
+
+export interface CreateNeuronPayload {
+  label: string;
+  title?: string;
+  summary: string;
+  lobe: BrainLobe;
+  tags?: string[];
+  sourceType?: string;
+  sourceUrl?: string | null;
+  published: boolean;
+}
+
+export interface UpdateNeuronPayload {
+  label?: string;
+  title?: string;
+  summary?: string;
+  lobe?: BrainLobe;
+  x?: number;
+  y?: number;
+  tags?: string[];
+  sourceType?: string;
+  sourceUrl?: string | null;
+  published?: boolean;
+  enrichmentStatus?: EnrichmentStatus;
+}
+
+export interface CreateSynapsePayload {
+  sourceId: string;
+  targetId: string;
+  weight: number;
+  kind: string;
+  explanation: string;
+}
+
+export interface CreateRecallPromptPayload {
+  prompt: string;
+  answerNeuronId: string;
+  hint: string;
+}
+
+export interface SubmitRecallAnswerPayload {
+  promptId: string;
+  neuronId: string;
+}
+
+export const NEURON_SOURCE_TYPES: readonly string[] = [
+  'concept',
+  'book',
+  'paper',
+  'game',
+  'film',
+  'project',
+  'article',
+  'note',
+] as const;
+
+export const SYNAPSE_KIND_SUGGESTIONS: readonly string[] = [
+  'Analogy',
+  'Math',
+  'Core',
+  'Strategy',
+  'Arch',
+  'Source',
+  'Model',
+  'Infra',
+  'Concept',
+  'Theme',
+  'Security',
+] as const;
+
 export interface QuickTriggerChip {
   label: string;
   query: string;

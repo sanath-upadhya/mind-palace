@@ -4,6 +4,7 @@ export interface BrainEmptyErrorStateProps {
   publishedOnly?: boolean;
   onRetry: () => void;
   onShowAllTopics?: () => void;
+  onOpenCapture?: () => void;
 }
 
 export function BrainEmptyErrorState({
@@ -12,6 +13,7 @@ export function BrainEmptyErrorState({
   publishedOnly = false,
   onRetry,
   onShowAllTopics,
+  onOpenCapture,
 }: BrainEmptyErrorStateProps) {
   if (kind === 'loading') {
     return (
@@ -109,17 +111,26 @@ export function BrainEmptyErrorState({
         <h2 className="text-base font-semibold">No Neurons in This View Yet</h2>
         <p className="text-xs text-[var(--muted-foreground)] leading-relaxed">
           {publishedOnly
-            ? 'No published neurons matched the current filter. Switch back to all neurons or publish topics via the API.'
-            : 'The Mind Palace database returned an empty neural graph. Add neurons via POST /api/neurons or enable seeding.'}
+            ? 'No published neurons matched the current filter. Switch back to all neurons or capture and publish topics.'
+            : 'The Mind Palace database returned an empty neural graph. Capture your first neuron or enable seeding.'}
         </p>
       </div>
 
       <div className="flex flex-wrap items-center justify-center gap-2">
+        {onOpenCapture && (
+          <button
+            type="button"
+            onClick={onOpenCapture}
+            className="px-4 py-2 rounded-lg bg-[var(--primary)] text-[var(--primary-foreground)] text-xs font-semibold hover:opacity-90 transition-opacity"
+          >
+            + Capture Neuron
+          </button>
+        )}
         {publishedOnly && onShowAllTopics && (
           <button
             type="button"
             onClick={onShowAllTopics}
-            className="px-4 py-2 rounded-lg bg-[var(--primary)] text-[var(--primary-foreground)] text-xs font-semibold hover:opacity-90 transition-opacity"
+            className="px-4 py-2 rounded-lg border border-[var(--border)] bg-[var(--background)] hover:border-[var(--primary)] text-xs font-semibold transition-colors"
           >
             Show All Topics
           </button>
