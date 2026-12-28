@@ -6,11 +6,13 @@ import {
   createSynapse,
   deleteNeuron,
   deleteSynapse,
+  enrichNeuron,
   fetchAiConfig,
   fetchBrainSnapshot,
   fetchFireCascade,
   fetchNextRecallChallenge,
   fetchRecallStats,
+  runBatchEnrichment,
   submitRecallAnswer,
   updateNeuron,
 } from '../brainApi';
@@ -335,5 +337,55 @@ describe('brainApi client', () => {
       status: 503,
       isNetworkError: false,
     } satisfies Partial<BrainApiError>);
+  });
+
+  it('calls batch and single-neuron enrichment endpoints', async () => {
+    const singleResult = {
+      neuron: { ...TEST_NEURONS[0], enrichmentStatus: 'READY' as const },
+      embeddingUpdated: true,
+      candidatesEvaluated: 5,
+      createdSynapses: [TEST_SYNAPSES[0]],
+    };
+    const batchResult = {
+      embeddingProvider: 'ollama',
+      threaderProvider: 'ollama',
+      totalPending: 1,
+      enrichedCount: 1,
+      failedCount: 0,
+      synapsesCreated: 1,
+      results: [singleResult],
+      failures: [],
+    };
+
+    const fetchMock = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify(batchResult), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify(singleResult), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+      );
+
+    const batch = await runBatchEnrichment({ limit: 5 });
+    expect(batch.enrichedCount).toBe(1);
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      1,
+      '/api/enrichment/run?limit=5',
+      expect.objectContaining({ method: 'POST' }),
+    );
+
+    const single = await enrichNeuron('poker');
+    expect(single.neuron.id).toBe('poker');
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      2,
+      '/api/enrichment/poker',
+      expect.objectContaining({ method: 'POST' }),
+    );
   });
 });

@@ -189,6 +189,21 @@ public class NeuronRepository {
                 .map(NeuronRepository::parsePgVectorLiteral);
     }
 
+    public void updateEnrichmentStatus(String neuronId, EnrichmentStatus status) {
+        int updated = jdbcClient.sql("""
+                UPDATE neurons
+                SET enrichment_status = :status,
+                    updated_at = NOW()
+                WHERE id = :id
+                """)
+                .param("id", neuronId)
+                .param("status", status.name())
+                .update();
+        if (updated == 0) {
+            throw new IllegalStateException("Neuron not found for status update: " + neuronId);
+        }
+    }
+
     public List<NeighborMatch> findNearestByEmbedding(List<Double> queryEmbedding, int limit, Set<String> excludeIds) {
         validateEmbedding(queryEmbedding);
         if (limit <= 0) {
@@ -206,6 +221,40 @@ public class NeuronRepository {
                 LIMIT :limit
                 """)
                 .param("embedding", toPgVectorLiteral(queryEmbedding))
+                .param("excludeIds", excluded)
+                .param("limit", limit)
+                .query((rs, rowNum) -> new NeighborMatch(mapRow(rs, rowNum), rs.getDouble("similarity")))
+                .list();
+    }
+
+    /**
+     * Finds nearest neighbors by cosine similarity while prioritizing neurons from other cognitive lobes.
+     */
+    public List<NeighborMatch> findCrossDomainNearestByEmbedding(
+            List<Double> queryEmbedding,
+            BrainLobe sourceLobe,
+            int limit,
+            Set<String> excludeIds
+    ) {
+        validateEmbedding(queryEmbedding);
+        if (limit <= 0) {
+            return List.of();
+        }
+        String[] excluded = excludeIds == null ? new String[0] : excludeIds.toArray(String[]::new);
+        return jdbcClient.sql("""
+                SELECT id, label, title, summary, lobe, x, y, tags,
+                       source_type, source_url, published, enrichment_status,
+                       1.0 - (embedding <=> CAST(:embedding AS vector)) AS similarity
+                FROM neurons
+                WHERE embedding IS NOT NULL
+                  AND NOT (id = ANY(:excludeIds))
+                ORDER BY CASE WHEN lobe <> :sourceLobe THEN 0 ELSE 1 END ASC,
+                         embedding <=> CAST(:embedding AS vector) ASC,
+                         id ASC
+                LIMIT :limit
+                """)
+                .param("embedding", toPgVectorLiteral(queryEmbedding))
+                .param("sourceLobe", sourceLobe.name())
                 .param("excludeIds", excluded)
                 .param("limit", limit)
                 .query((rs, rowNum) -> new NeighborMatch(mapRow(rs, rowNum), rs.getDouble("similarity")))

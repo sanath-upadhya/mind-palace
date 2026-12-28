@@ -1,11 +1,13 @@
 import type {
   AiConfig,
+  BatchEnrichmentResult,
   BrainSnapshot,
   CreateNeuronPayload,
   CreateRecallPromptPayload,
   CreateSynapsePayload,
   FireCascade,
   Neuron,
+  NeuronEnrichmentResult,
   NextRecallChallenge,
   RecallAnswerResult,
   RecallPrompt,
@@ -323,3 +325,42 @@ export async function createRecallPrompt(
   }
   return data;
 }
+
+export async function runBatchEnrichment(
+  options?: MutationRequestOptions & { limit?: number },
+): Promise<BatchEnrichmentResult> {
+  const hasLimit = typeof options?.limit === 'number' && options.limit > 0;
+  const query = hasLimit ? `?limit=${encodeURIComponent(String(options.limit))}` : '';
+  const data = await requestJson<BatchEnrichmentResult>(`/api/enrichment/run${query}`, {
+    method: 'POST',
+    baseUrl: options?.baseUrl,
+    signal: options?.signal,
+  });
+  if (!data) {
+    throw new BrainApiError(
+      'Backend returned an empty response when running batch enrichment.',
+    );
+  }
+  return data;
+}
+
+export async function enrichNeuron(
+  neuronId: string,
+  options?: MutationRequestOptions,
+): Promise<NeuronEnrichmentResult> {
+  const data = await requestJson<NeuronEnrichmentResult>(
+    `/api/enrichment/${encodeURIComponent(neuronId)}`,
+    {
+      method: 'POST',
+      baseUrl: options?.baseUrl,
+      signal: options?.signal,
+    },
+  );
+  if (!data) {
+    throw new BrainApiError(
+      'Backend returned an empty response when enriching neuron.',
+    );
+  }
+  return data;
+}
+

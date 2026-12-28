@@ -11,6 +11,7 @@ import {
   fetchFireCascade,
   fetchNextRecallChallenge,
   fetchRecallStats,
+  runBatchEnrichment,
   submitRecallAnswer,
   updateNeuron,
 } from './api/brainApi';
@@ -58,9 +59,11 @@ export function App() {
     return document.documentElement.classList.contains('light');
   });
 
-  // Capture / Edit Neuron Modal state
+  // Capture / Edit Neuron Modal & AI Batch Enrichment state
   const [isNeuronModalOpen, setIsNeuronModalOpen] = useState<boolean>(false);
   const [editingNeuron, setEditingNeuron] = useState<Neuron | null>(null);
+  const [isEnriching, setIsEnriching] = useState<boolean>(false);
+  const [enrichmentError, setEnrichmentError] = useState<string | null>(null);
 
   // Active Recall Mode state
   const [recallChallenge, setRecallChallenge] = useState<NextRecallChallenge | null>(
@@ -503,6 +506,35 @@ export function App() {
     [publishedOnly],
   );
 
+  const pendingCount = useMemo(
+    () =>
+      (snapshot?.neurons ?? []).filter((n) => n.enrichmentStatus === 'PENDING').length,
+    [snapshot],
+  );
+
+  const handleEnrichPending = useCallback(async () => {
+    if (isEnriching) {
+      return;
+    }
+    setIsEnriching(true);
+    setEnrichmentError(null);
+    try {
+      const result = await runBatchEnrichment();
+      await refreshBrainGraph(activeOriginIdRef.current);
+      setStatusReadout(
+        `Enriched ${result.enrichedCount} ${result.enrichedCount === 1 ? 'topic' : 'topics'} (+${result.synapsesCreated} ${result.synapsesCreated === 1 ? 'synapse' : 'synapses'})`,
+      );
+    } catch (err) {
+      const detail =
+        err instanceof BrainApiError
+          ? (err.detail ?? err.message)
+          : 'Batch enrichment failed.';
+      setEnrichmentError(detail);
+    } finally {
+      setIsEnriching(false);
+    }
+  }, [isEnriching, refreshBrainGraph]);
+
   const hasNeurons = Boolean(snapshot && snapshot.neurons.length > 0);
   const displayedCascade = mode === 'recall' ? recallCascade : cascade;
 
@@ -520,6 +552,11 @@ export function App() {
         synapseCount={snapshot?.synapses.length ?? 0}
         isLoaded={loadState === 'ready'}
         aiConfig={aiConfig}
+        pendingCount={pendingCount}
+        isEnriching={isEnriching}
+        onEnrichPending={() => {
+          void handleEnrichPending();
+        }}
         mode={mode}
         onChangeMode={handleChangeMode}
         onOpenCapture={() => {
@@ -531,6 +568,23 @@ export function App() {
         isLightTheme={isLightTheme}
         onToggleTheme={() => setIsLightTheme((prev) => !prev)}
       />
+
+      {enrichmentError && (
+        <div
+          role="alert"
+          data-testid="enrichment-error-banner"
+          className="border-b border-[var(--warning)]/40 bg-[var(--warning)]/10 px-4 sm:px-6 py-2 text-xs text-[var(--warning)] flex items-center justify-between gap-3"
+        >
+          <span>AI enrichment unavailable: {enrichmentError}</span>
+          <button
+            type="button"
+            onClick={() => setEnrichmentError(null)}
+            className="px-2 py-0.5 rounded border border-[var(--warning)]/40 hover:bg-[var(--warning)]/20 transition-colors shrink-0"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
 
       <main
         id="brain-workspace"

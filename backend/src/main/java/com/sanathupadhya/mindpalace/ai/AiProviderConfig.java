@@ -1,9 +1,12 @@
 package com.sanathupadhya.mindpalace.ai;
 
-import com.sanathupadhya.mindpalace.domain.Neuron;
-import java.util.List;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import java.net.http.HttpClient;
+import java.time.Duration;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.http.client.JdkClientHttpRequestFactory;
+import org.springframework.web.client.RestClient;
 
 /**
  * Wires {@link EmbeddingProvider} and {@link ThreaderProvider} beans based on
@@ -12,67 +15,52 @@ import org.springframework.context.annotation.Configuration;
 @Configuration
 public class AiProviderConfig {
 
+    private static final Duration CONNECT_TIMEOUT = Duration.ofSeconds(5);
+    private static final Duration READ_TIMEOUT = Duration.ofSeconds(60);
+
     @Bean
-    public EmbeddingProvider embeddingProvider(AiProperties properties) {
-        AiMode mode = properties.resolvedEmbeddingMode();
-        return switch (mode) {
+    public RestClient aiRestClient() {
+        HttpClient httpClient = HttpClient.newBuilder()
+                .connectTimeout(CONNECT_TIMEOUT)
+                .build();
+        JdkClientHttpRequestFactory requestFactory = new JdkClientHttpRequestFactory(httpClient);
+        requestFactory.setReadTimeout(READ_TIMEOUT);
+        return RestClient.builder()
+                .requestFactory(requestFactory)
+                .build();
+    }
+
+    @Bean
+    public EmbeddingProvider embeddingProvider(
+            AiProperties properties,
+            RestClient aiRestClient,
+            ObjectMapper objectMapper
+    ) {
+        return switch (properties.resolvedEmbeddingMode()) {
             case PRECOMPUTED -> new PrecomputedEmbeddingProvider();
-            case OLLAMA, API -> new PendingEmbeddingProvider(mode);
+            case OLLAMA -> new OllamaEmbeddingProvider(properties.ollama(), aiRestClient, objectMapper);
+            case API -> new ApiEmbeddingProvider(properties.api(), aiRestClient, objectMapper);
         };
     }
 
     @Bean
-    public ThreaderProvider threaderProvider(AiProperties properties) {
-        AiMode mode = properties.resolvedThreaderMode();
-        return switch (mode) {
+    public ThreaderProvider threaderProvider(
+            AiProperties properties,
+            RestClient aiRestClient,
+            ObjectMapper objectMapper
+    ) {
+        return switch (properties.resolvedThreaderMode()) {
             case PRECOMPUTED -> new PrecomputedThreaderProvider();
-            case OLLAMA, API -> new PendingThreaderProvider(mode);
+            case OLLAMA -> new OllamaThreaderProvider(properties.ollama(), aiRestClient, objectMapper);
+            case API -> new ApiThreaderProvider(properties.api(), aiRestClient, objectMapper);
         };
     }
 
-    /**
-     * Placeholder for OLLAMA / API embedding clients scheduled for PR 5.
-     */
-    static final class PendingEmbeddingProvider implements EmbeddingProvider {
-        private final AiMode mode;
-
-        PendingEmbeddingProvider(AiMode mode) {
-            this.mode = mode;
-        }
-
-        @Override
-        public AiMode mode() {
-            return mode;
-        }
-
-        @Override
-        public List<Double> embed(String text) {
-            throw new UnsupportedOperationException(
-                    "Embedding provider for mode " + mode + " will be implemented in the AI indexer PR."
-            );
-        }
+    public EmbeddingProvider embeddingProvider(AiProperties properties) {
+        return embeddingProvider(properties, aiRestClient(), new ObjectMapper());
     }
 
-    /**
-     * Placeholder for OLLAMA / API threader clients scheduled for PR 5.
-     */
-    static final class PendingThreaderProvider implements ThreaderProvider {
-        private final AiMode mode;
-
-        PendingThreaderProvider(AiMode mode) {
-            this.mode = mode;
-        }
-
-        @Override
-        public AiMode mode() {
-            return mode;
-        }
-
-        @Override
-        public List<ProposedSynapse> suggestSynapses(Neuron source, List<Neuron> candidates) {
-            throw new UnsupportedOperationException(
-                    "Threader provider for mode " + mode + " will be implemented in the AI indexer PR."
-            );
-        }
+    public ThreaderProvider threaderProvider(AiProperties properties) {
+        return threaderProvider(properties, aiRestClient(), new ObjectMapper());
     }
 }
