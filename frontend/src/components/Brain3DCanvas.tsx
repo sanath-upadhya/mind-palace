@@ -8,7 +8,7 @@ import {
   projectNeuronsTo3D,
 } from '../lib/brain3dLayout';
 import type { Brain3DPoint } from '../lib/brain3dLayout';
-import { canonicalSynapseKey, indexCascade } from '../lib/cascade';
+import { canonicalSynapseKey, indexCascade, indexShortestPath } from '../lib/cascade';
 import { BRAIN_LOBES, BRAIN_LOBE_ORDER } from '../types/brain';
 import type { BrainLobe, Neuron } from '../types/brain';
 import type { BrainCanvasProps } from './BrainCanvas';
@@ -315,6 +315,9 @@ export function Brain3DCanvas({
   neurons,
   synapses,
   cascade,
+  shortestPath = null,
+  connectFromId = null,
+  connectToId = null,
   mode = 'trigger',
   statusReadout,
   waveNonce,
@@ -350,13 +353,25 @@ export function Brain3DCanvas({
 
   const positions3D = useMemo(() => projectNeuronsTo3D(neurons), [neurons]);
   const { nodeMap, edgeMap } = useMemo(() => indexCascade(cascade), [cascade]);
+  const {
+    nodeMap: pathNodeMap,
+    edgeMap: pathEdgeMap,
+    cycleMs: pathCycleMs,
+  } = useMemo(() => indexShortestPath(shortestPath), [shortestPath]);
+  const isConnectMode = mode === 'connect';
   const reduceMotion = motionPaused || prefersReducedMotion;
 
   // Keep latest reactive values accessible inside the persistent animation loop
   const stateRef = useRef({
     cascade,
+    shortestPath,
+    connectFromId,
+    connectToId,
     nodeMap,
     edgeMap,
+    pathNodeMap,
+    pathEdgeMap,
+    pathCycleMs,
     mode,
     reduceMotion,
     isLightTheme,
@@ -365,18 +380,38 @@ export function Brain3DCanvas({
   useEffect(() => {
     stateRef.current = {
       cascade,
+      shortestPath,
+      connectFromId,
+      connectToId,
       nodeMap,
       edgeMap,
+      pathNodeMap,
+      pathEdgeMap,
+      pathCycleMs,
       mode,
       reduceMotion,
       isLightTheme,
       onSelectNeuron,
     };
-  }, [cascade, edgeMap, isLightTheme, mode, nodeMap, onSelectNeuron, reduceMotion]);
+  }, [
+    cascade,
+    connectFromId,
+    connectToId,
+    edgeMap,
+    isLightTheme,
+    mode,
+    nodeMap,
+    onSelectNeuron,
+    pathCycleMs,
+    pathEdgeMap,
+    pathNodeMap,
+    reduceMotion,
+    shortestPath,
+  ]);
 
   useEffect(() => {
     waveStartRef.current = typeof performance !== 'undefined' ? performance.now() : 0;
-  }, [cascade, waveNonce]);
+  }, [cascade, shortestPath, waveNonce]);
 
   useEffect(() => {
     if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
@@ -499,9 +534,15 @@ export function Brain3DCanvas({
       const elapsedMs = current.reduceMotion
         ? Number.POSITIVE_INFINITY
         : Math.max(0, timestamp - waveStartRef.current);
-      const originId = current.cascade?.origin.id ?? null;
+      const originId = current.mode === 'connect' ? null : (current.cascade?.origin.id ?? null);
       const hoveredId = hoveredIdRef.current;
+      const isConnectModeFrame = current.mode === 'connect';
+      const hasConnectedBridge = Boolean(isConnectModeFrame && current.shortestPath?.connected);
+      const isConnectCandidateView = isConnectModeFrame && !hasConnectedBridge;
       const isRecallCandidateView = current.mode === 'recall' && !current.cascade;
+      const cycleElapsedMs = current.reduceMotion
+        ? Number.POSITIVE_INFINITY
+        : elapsedMs % current.pathCycleMs;
 
       mutedColorTmp.set(
         readThemeVar(
@@ -525,8 +566,43 @@ export function Brain3DCanvas({
 
       // Update synapses and traveling action-potential pulses
       for (const edge of edgeVisualsRef.current) {
-        const activeEdge = current.edgeMap.get(edge.key);
-        if (activeEdge) {
+        const activeBridgeEdge = isConnectModeFrame
+          ? current.pathEdgeMap.get(edge.key)
+          : undefined;
+        const activeEdge = isConnectModeFrame ? undefined : current.edgeMap.get(edge.key);
+
+        if (activeBridgeEdge) {
+          edge.line.visible = false;
+          edge.activeTube.visible = true;
+          edge.activeTube.material.color.copy(primaryColorTmp);
+          edge.activeTube.material.opacity = 0.92;
+
+          if (
+            !current.reduceMotion &&
+            cycleElapsedMs >= activeBridgeEdge.startMs &&
+            cycleElapsedMs <= activeBridgeEdge.arrivalMs
+          ) {
+            const legDuration = Math.max(
+              120,
+              activeBridgeEdge.arrivalMs - activeBridgeEdge.startMs,
+            );
+            const rawT = (cycleElapsedMs - activeBridgeEdge.startMs) / legDuration;
+            const orientedT =
+              activeBridgeEdge.fromId === edge.sourceId ? rawT : 1 - rawT;
+
+            edge.curve.getPoint(orientedT, pulsePosTmp);
+            edge.pulse.visible = true;
+            edge.pulse.position.copy(pulsePosTmp);
+            edge.pulse.material.color.set(0xffffff);
+
+            edge.pulseGlow.visible = true;
+            edge.pulseGlow.position.copy(pulsePosTmp);
+            edge.pulseGlow.material.color.copy(primaryColorTmp);
+          } else {
+            edge.pulse.visible = false;
+            edge.pulseGlow.visible = false;
+          }
+        } else if (activeEdge) {
           const endVisual = neuronVisualsRef.current.get(activeEdge.toId);
           const pulseColor =
             activeEdge.hop === 1
@@ -572,28 +648,45 @@ export function Brain3DCanvas({
         } else {
           edge.line.visible = true;
           edge.line.material.color.copy(borderColorTmp);
-          edge.line.material.opacity = current.cascade
+          edge.line.material.opacity = hasConnectedBridge
             ? current.isLightTheme
-              ? 0.22
-              : 0.16
-            : current.isLightTheme
-              ? 0.36
-              : 0.28;
+              ? 0.14
+              : 0.1
+            : current.cascade
+              ? current.isLightTheme
+                ? 0.22
+                : 0.16
+              : current.isLightTheme
+                ? 0.36
+                : 0.28;
           edge.activeTube.visible = false;
           edge.pulse.visible = false;
           edge.pulseGlow.visible = false;
         }
       }
 
-      // Update neurons (lobe color, cascade glow, dimming, hover, ripples)
+      // Update neurons (lobe color, cascade/bridge glow, dimming, hover, ripples)
       for (const visual of neuronVisualsRef.current.values()) {
-        const hopInfo = current.nodeMap.get(visual.neuron.id);
+        const pathInfo = isConnectModeFrame
+          ? current.pathNodeMap.get(visual.neuron.id)
+          : undefined;
+        const isEndpoint =
+          isConnectModeFrame &&
+          (visual.neuron.id === current.connectFromId ||
+            visual.neuron.id === current.connectToId);
+        const hopInfo = isConnectModeFrame ? undefined : current.nodeMap.get(visual.neuron.id);
         const isLit = Boolean(hopInfo && elapsedMs >= hopInfo.arrivalMs);
         const isOrigin = visual.neuron.id === originId;
         const isHovered = visual.neuron.id === hoveredId;
 
         let targetScale = 1.0;
-        if (isOrigin) {
+        if (isConnectModeFrame) {
+          if (isEndpoint) {
+            targetScale = 1.58;
+          } else if (pathInfo) {
+            targetScale = 1.3;
+          }
+        } else if (isOrigin) {
           targetScale = 1.55;
         } else if (isLit && hopInfo?.hop === 1) {
           targetScale = 1.28;
@@ -605,7 +698,34 @@ export function Brain3DCanvas({
         }
         visual.mesh.scale.setScalar(targetScale);
 
-        if (isRecallCandidateView) {
+        if (isConnectModeFrame) {
+          if (isEndpoint) {
+            visual.mesh.material.color.copy(primaryColorTmp);
+            visual.mesh.material.emissive.copy(primaryColorTmp);
+            visual.mesh.material.emissiveIntensity = 0.92;
+            visual.mesh.material.opacity = 1;
+          } else if (pathInfo) {
+            visual.mesh.material.color.copy(visual.baseColor);
+            visual.mesh.material.emissive.copy(visual.baseColor);
+            visual.mesh.material.emissiveIntensity = 0.65;
+            visual.mesh.material.opacity = 1;
+          } else if (isHovered) {
+            visual.mesh.material.color.copy(visual.baseColor);
+            visual.mesh.material.emissive.copy(visual.baseColor);
+            visual.mesh.material.emissiveIntensity = 0.45;
+            visual.mesh.material.opacity = 0.92;
+          } else if (isConnectCandidateView) {
+            visual.mesh.material.color.copy(visual.baseColor);
+            visual.mesh.material.emissive.copy(visual.baseColor);
+            visual.mesh.material.emissiveIntensity = 0.18;
+            visual.mesh.material.opacity = 0.72;
+          } else {
+            visual.mesh.material.color.copy(mutedColorTmp);
+            visual.mesh.material.emissive.set(0x000000);
+            visual.mesh.material.emissiveIntensity = 0;
+            visual.mesh.material.opacity = 0.2;
+          }
+        } else if (isRecallCandidateView) {
           visual.mesh.material.color.copy(isHovered ? primaryColorTmp : visual.baseColor);
           visual.mesh.material.emissive.copy(isHovered ? primaryColorTmp : visual.baseColor);
           visual.mesh.material.emissiveIntensity = isHovered ? 0.55 : 0.24;
@@ -632,46 +752,76 @@ export function Brain3DCanvas({
         }
 
         // Soft volumetric halo
-        if (isOrigin || isLit || isHovered) {
+        if (isOrigin || isEndpoint || pathInfo || isLit || isHovered) {
           visual.halo.visible = true;
           visual.halo.material.color.copy(
-            isRecallCandidateView && isHovered ? primaryColorTmp : visual.baseColor,
+            isEndpoint || (isRecallCandidateView && isHovered)
+              ? primaryColorTmp
+              : visual.baseColor,
           );
-          visual.halo.material.opacity = isOrigin
-            ? 0.26
-            : hopInfo?.hop === 1
+          visual.halo.material.opacity = isEndpoint || isOrigin
+            ? 0.28
+            : pathInfo || hopInfo?.hop === 1
               ? 0.18
               : 0.11;
-          visual.halo.scale.setScalar(isOrigin ? 2.6 : 1.95);
+          visual.halo.scale.setScalar(isEndpoint || isOrigin ? 2.65 : 1.95);
         } else {
           visual.halo.visible = false;
         }
 
         // Expanding ripple ring facing camera
-        if (!current.reduceMotion && (isOrigin || (isLit && hopInfo && elapsedMs - hopInfo.arrivalMs < 750))) {
-          const ringProgress = isOrigin
+        const showConnectStepRipple =
+          !current.reduceMotion &&
+          isConnectModeFrame &&
+          pathInfo &&
+          cycleElapsedMs >= pathInfo.arrivalMs &&
+          cycleElapsedMs - pathInfo.arrivalMs < 650;
+
+        if (
+          !current.reduceMotion &&
+          (isEndpoint ||
+            showConnectStepRipple ||
+            isOrigin ||
+            (isLit && hopInfo && elapsedMs - hopInfo.arrivalMs < 750))
+        ) {
+          const ringProgress = isEndpoint || isOrigin
             ? (elapsedMs % 2000) / 2000
-            : (elapsedMs - (hopInfo?.arrivalMs ?? 0)) / 750;
+            : showConnectStepRipple
+              ? (cycleElapsedMs - (pathInfo?.arrivalMs ?? 0)) / 650
+              : (elapsedMs - (hopInfo?.arrivalMs ?? 0)) / 750;
           visual.ring.visible = true;
           visual.ring.quaternion.copy(camera.quaternion);
-          visual.ring.scale.setScalar(1 + ringProgress * (isOrigin ? 2.4 : 1.8));
-          visual.ring.material.color.copy(visual.baseColor);
-          visual.ring.material.opacity = (1 - ringProgress) * 0.6;
+          visual.ring.scale.setScalar(1 + ringProgress * (isEndpoint || isOrigin ? 2.4 : 1.8));
+          visual.ring.material.color.copy(
+            isEndpoint || showConnectStepRipple ? primaryColorTmp : visual.baseColor,
+          );
+          visual.ring.material.opacity = (1 - ringProgress) * 0.65;
         } else {
           visual.ring.visible = false;
         }
 
         // Billboard label opacity
-        const isPrimaryLabel = isOrigin || (isLit && hopInfo?.hop === 1);
-        const labelActive = isRecallCandidateView || isOrigin || isLit || isHovered;
+        const isBridgeLabel = isConnectModeFrame && Boolean(isEndpoint || pathInfo);
+        const isPrimaryLabel = isOrigin || isBridgeLabel || (isLit && hopInfo?.hop === 1);
+        const labelActive =
+          isRecallCandidateView ||
+          isConnectCandidateView ||
+          isOrigin ||
+          isLit ||
+          isBridgeLabel ||
+          isHovered;
         visual.labelSprite.material.opacity = labelActive
           ? isPrimaryLabel || isHovered
             ? 1
-            : 0.86
-          : 0.36;
+            : isConnectCandidateView
+              ? 0.72
+              : 0.86
+          : hasConnectedBridge
+            ? 0.24
+            : 0.36;
         visual.labelSprite.position.set(
           visual.point.x,
-          visual.point.y + (isOrigin ? 0.36 : 0.28),
+          visual.point.y + (isOrigin || isEndpoint ? 0.36 : 0.28),
           visual.point.z,
         );
       }
@@ -1074,8 +1224,12 @@ export function Brain3DCanvas({
               onBlur={handleKeyboardBlur}
               onClick={() => onSelectNeuron(neuron)}
             >
-              {mode === 'recall' ? 'Answer with' : 'Fire'} {neuron.title} (
-              {BRAIN_LOBES[neuron.lobe].shortLabel})
+              {mode === 'recall'
+                ? 'Answer with'
+                : mode === 'connect'
+                  ? 'Select for bridge:'
+                  : 'Fire'}{' '}
+              {neuron.title} ({BRAIN_LOBES[neuron.lobe].shortLabel})
             </button>
           ))}
         </div>
@@ -1117,16 +1271,28 @@ export function Brain3DCanvas({
       {/* Footer Legend */}
       <div className="px-4 py-2 border-t border-[var(--border)] flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--muted-foreground)]">
         <span className="flex items-center gap-3">
-          <span>● Origin</span>
-          <span>◉ Hop 1 (Direct trigger)</span>
-          <span>○ Hop 2 (Secondary echo)</span>
+          {isConnectMode ? (
+            <>
+              <span>● A / B endpoint</span>
+              <span>━ Shortest bridge</span>
+              <span>✦ Sequential pulse</span>
+            </>
+          ) : (
+            <>
+              <span>● Origin</span>
+              <span>◉ Hop 1 (Direct trigger)</span>
+              <span>○ Hop 2 (Secondary echo)</span>
+            </>
+          )}
         </span>
         <span>
           {webglSupported
             ? 'Drag to orbit · Scroll to zoom · Double-click to reset'
             : mode === 'recall'
               ? 'Click or select the matching neuron to answer'
-              : 'Click any neuron to fire from it'}
+              : mode === 'connect'
+                ? 'Click neurons to fill From (A) and To (B)'
+                : 'Click any neuron to fire from it'}
         </span>
       </div>
     </div>

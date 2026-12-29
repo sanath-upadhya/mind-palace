@@ -6,6 +6,7 @@ import com.sanathupadhya.mindpalace.auth.OwnerAuthContext;
 import com.sanathupadhya.mindpalace.domain.BrainLobe;
 import com.sanathupadhya.mindpalace.domain.FireCascade;
 import com.sanathupadhya.mindpalace.domain.Neuron;
+import com.sanathupadhya.mindpalace.domain.ShortestPath;
 import com.sanathupadhya.mindpalace.domain.Synapse;
 import com.sanathupadhya.mindpalace.service.BrainService;
 import com.sanathupadhya.mindpalace.service.BrainService.UpdateNeuronCommand;
@@ -75,6 +76,19 @@ public class BrainController {
     ) {
         boolean effectivePublishedOnly = OwnerAuthContext.from(request).effectivePublishedOnly(publishedOnly);
         return brainService.fireTopic(topic, effectivePublishedOnly)
+                .map(ResponseEntity::ok)
+                .orElseGet(() -> ResponseEntity.notFound().build());
+    }
+
+    @GetMapping("/brain/path")
+    public ResponseEntity<ShortestPath> shortestPath(
+            @RequestParam String from,
+            @RequestParam String to,
+            @RequestParam(defaultValue = "false") boolean publishedOnly,
+            HttpServletRequest request
+    ) {
+        boolean effectivePublishedOnly = OwnerAuthContext.from(request).effectivePublishedOnly(publishedOnly);
+        return brainService.findShortestPath(from, to, effectivePublishedOnly)
                 .map(ResponseEntity::ok)
                 .orElseGet(() -> ResponseEntity.notFound().build());
     }

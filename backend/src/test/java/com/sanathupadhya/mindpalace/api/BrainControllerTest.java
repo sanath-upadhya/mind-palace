@@ -76,6 +76,85 @@ class BrainControllerTest extends AbstractPostgresIntegrationTest {
     }
 
     @Test
+    void shortestPathReturnsDirectMultiHopAndTrivialBridges() throws Exception {
+        // Direct link: poker -> ev
+        mockMvc.perform(get("/api/brain/path").param("from", "poker").param("to", "ev"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.connected").value(true))
+                .andExpect(jsonPath("$.totalHops").value(1))
+                .andExpect(jsonPath("$.neurons[0].id").value("poker"))
+                .andExpect(jsonPath("$.neurons[1].id").value("ev"))
+                .andExpect(jsonPath("$.edges.length()").value(1))
+                .andExpect(jsonPath("$.cumulativeStrength").value(0.96));
+
+        // Multi-hop bridge: poker -> memento
+        mockMvc.perform(get("/api/brain/path").param("from", "poker").param("to", "memento"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.connected").value(true))
+                .andExpect(jsonPath("$.neurons[0].id").value("poker"))
+                .andExpect(jsonPath("$.neurons[?(@.id=='memento')]").isNotEmpty())
+                .andExpect(jsonPath("$.edges").isArray());
+
+        // Same-node trivial path
+        mockMvc.perform(get("/api/brain/path").param("from", "poker").param("to", "poker"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.connected").value(true))
+                .andExpect(jsonPath("$.totalHops").value(0))
+                .andExpect(jsonPath("$.cumulativeStrength").value(1.0))
+                .andExpect(jsonPath("$.neurons.length()").value(1))
+                .andExpect(jsonPath("$.edges.length()").value(0));
+
+        // Unknown endpoint returns 404
+        mockMvc.perform(get("/api/brain/path").param("from", "poker").param("to", "nonexistent-xyz"))
+                .andExpect(status().isNotFound());
+        mockMvc.perform(get("/api/brain/path").param("from", "nonexistent-xyz").param("to", "poker"))
+                .andExpect(status().isNotFound());
+    }
+
+    @Test
+    void shortestPathReturnsDisconnectedForIsolatedNeuronAndRespectsPublishedOnly() throws Exception {
+        String islandBody = """
+                {
+                  "label": "Island Node",
+                  "title": "Isolated Island",
+                  "summary": "No synapses connect this node to the rest of the graph.",
+                  "lobe": "CEREBELLUM",
+                  "tags": ["island"],
+                  "sourceType": "note",
+                  "published": true
+                }
+                """;
+        mockMvc.perform(post("/api/neurons")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(islandBody))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.id").value("island-node"));
+
+        mockMvc.perform(get("/api/brain/path").param("from", "poker").param("to", "island-node"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.connected").value(false))
+                .andExpect(jsonPath("$.totalHops").value(0))
+                .andExpect(jsonPath("$.cumulativeStrength").value(0.0))
+                .andExpect(jsonPath("$.neurons.length()").value(0))
+                .andExpect(jsonPath("$.edges.length()").value(0));
+
+        // Unpublished neuron (acid) is reachable when publishedOnly=false, hidden (404) when publishedOnly=true
+        mockMvc.perform(get("/api/brain/path")
+                        .param("from", "poker")
+                        .param("to", "acid")
+                        .param("publishedOnly", "false"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.from.id").value("poker"))
+                .andExpect(jsonPath("$.to.id").value("acid"));
+
+        mockMvc.perform(get("/api/brain/path")
+                        .param("from", "poker")
+                        .param("to", "acid")
+                        .param("publishedOnly", "true"))
+                .andExpect(status().isNotFound());
+    }
+
+    @Test
     void listAndGetNeuronsSupportFilteringAnd404() throws Exception {
         mockMvc.perform(get("/api/neurons").param("lobe", "FRONTAL"))
                 .andExpect(status().isOk())

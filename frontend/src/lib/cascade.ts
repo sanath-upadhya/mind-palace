@@ -2,6 +2,7 @@ import type {
   FireCascade,
   Neuron,
   QuickTriggerChip,
+  ShortestPath,
   Synapse,
   TriggeredNeuron,
 } from '../types/brain';
@@ -238,6 +239,221 @@ export function indexCascade(cascade: FireCascade | null): {
   }
 
   return { nodeMap, edgeMap };
+}
+
+export const PATH_STEP_MS = 520;
+
+export interface ActivePathNode {
+  stepIndex: number;
+  totalHops: number;
+  isFrom: boolean;
+  isTo: boolean;
+  arrivalMs: number;
+}
+
+export interface ActivePathEdge {
+  stepIndex: number;
+  fromId: string;
+  toId: string;
+  synapse: Synapse;
+  startMs: number;
+  arrivalMs: number;
+}
+
+/**
+ * Computes the shortest path between two neurons over undirected weighted synapses,
+ * preferring fewest hops first and tie-breaking by highest cumulative product strength.
+ * Matches backend CascadeEngine.shortestPath.
+ */
+export function computeShortestPath(
+  from: Neuron,
+  to: Neuron,
+  neurons: readonly Neuron[],
+  synapses: readonly Synapse[],
+): ShortestPath {
+  if (from.id === to.id) {
+    return {
+      from,
+      to,
+      connected: true,
+      neurons: [from],
+      edges: [],
+      totalHops: 0,
+      cumulativeStrength: 1.0,
+    };
+  }
+
+  const byId = new Map<string, Neuron>();
+  for (const neuron of neurons) {
+    byId.set(neuron.id, neuron);
+  }
+  if (!byId.has(from.id) || !byId.has(to.id)) {
+    return {
+      from,
+      to,
+      connected: false,
+      neurons: [],
+      edges: [],
+      totalHops: 0,
+      cumulativeStrength: 0,
+    };
+  }
+
+  const adjacency = new Map<string, Synapse[]>();
+  for (const edge of synapses) {
+    if (byId.has(edge.sourceId) && byId.has(edge.targetId)) {
+      const sList = adjacency.get(edge.sourceId) ?? [];
+      sList.push(edge);
+      adjacency.set(edge.sourceId, sList);
+      const tList = adjacency.get(edge.targetId) ?? [];
+      tList.push(edge);
+      adjacency.set(edge.targetId, tList);
+    }
+  }
+
+  interface PathState {
+    neuronId: string;
+    hops: number;
+    strength: number;
+  }
+
+  const compareStates = (a: PathState, b: PathState): number => {
+    if (a.hops !== b.hops) {
+      return a.hops - b.hops;
+    }
+    if (a.strength !== b.strength) {
+      return b.strength - a.strength;
+    }
+    return a.neuronId.localeCompare(b.neuronId);
+  };
+
+  const queue: PathState[] = [{ neuronId: from.id, hops: 0, strength: 1.0 }];
+  const best = new Map<string, PathState>([[from.id, queue[0]]]);
+  const prevNeuron = new Map<string, string>();
+  const prevEdge = new Map<string, Synapse>();
+  const settled = new Set<string>();
+
+  while (queue.length > 0) {
+    queue.sort(compareStates);
+    const current = queue.shift()!;
+    if (settled.has(current.neuronId)) {
+      continue;
+    }
+    settled.add(current.neuronId);
+
+    if (current.neuronId === to.id) {
+      const pathNeurons: Neuron[] = [];
+      const pathEdges: Synapse[] = [];
+      let cursor: string | undefined = to.id;
+      while (cursor !== undefined) {
+        const node = byId.get(cursor);
+        if (node) {
+          pathNeurons.push(node);
+        }
+        const edge = prevEdge.get(cursor);
+        if (edge) {
+          pathEdges.push(edge);
+        }
+        cursor = prevNeuron.get(cursor);
+      }
+      pathNeurons.reverse();
+      pathEdges.reverse();
+      return {
+        from,
+        to,
+        connected: true,
+        neurons: pathNeurons,
+        edges: pathEdges,
+        totalHops: pathEdges.length,
+        cumulativeStrength: current.strength,
+      };
+    }
+
+    const incident = adjacency.get(current.neuronId) ?? [];
+    for (const edge of incident) {
+      const nextId = otherEndpoint(edge, current.neuronId);
+      if (!nextId || settled.has(nextId)) {
+        continue;
+      }
+      const nextHops = current.hops + 1;
+      const nextStrength = current.strength * edge.weight;
+      const existing = best.get(nextId);
+      const isBetter =
+        !existing ||
+        nextHops < existing.hops ||
+        (nextHops === existing.hops && nextStrength > existing.strength);
+      if (isBetter) {
+        const nextState: PathState = {
+          neuronId: nextId,
+          hops: nextHops,
+          strength: nextStrength,
+        };
+        best.set(nextId, nextState);
+        prevNeuron.set(nextId, current.neuronId);
+        prevEdge.set(nextId, edge);
+        queue.push(nextState);
+      }
+    }
+  }
+
+  return {
+    from,
+    to,
+    connected: false,
+    neurons: [],
+    edges: [],
+    totalHops: 0,
+    cumulativeStrength: 0,
+  };
+}
+
+/**
+ * Indexes an active ShortestPath into O(1) lookup maps for 2D/3D Canvas rendering
+ * with sequential arrival timings from A -> ... -> B.
+ */
+export function indexShortestPath(path: ShortestPath | null): {
+  nodeMap: Map<string, ActivePathNode>;
+  edgeMap: Map<string, ActivePathEdge>;
+  cycleMs: number;
+} {
+  const nodeMap = new Map<string, ActivePathNode>();
+  const edgeMap = new Map<string, ActivePathEdge>();
+
+  if (!path || !path.connected || path.neurons.length === 0) {
+    return { nodeMap, edgeMap, cycleMs: PATH_STEP_MS };
+  }
+
+  const totalHops = path.edges.length;
+  for (let i = 0; i < path.neurons.length; i += 1) {
+    const neuron = path.neurons[i];
+    nodeMap.set(neuron.id, {
+      stepIndex: i,
+      totalHops,
+      isFrom: i === 0,
+      isTo: i === path.neurons.length - 1,
+      arrivalMs: i * PATH_STEP_MS,
+    });
+  }
+
+  for (let i = 0; i < path.edges.length; i += 1) {
+    const fromNeuron = path.neurons[i];
+    const toNeuron = path.neurons[i + 1];
+    const edge = path.edges[i];
+    if (!fromNeuron || !toNeuron) {
+      continue;
+    }
+    edgeMap.set(canonicalSynapseKey(fromNeuron.id, toNeuron.id), {
+      stepIndex: i,
+      fromId: fromNeuron.id,
+      toId: toNeuron.id,
+      synapse: edge,
+      startMs: i * PATH_STEP_MS,
+      arrivalMs: (i + 1) * PATH_STEP_MS,
+    });
+  }
+
+  const cycleMs = Math.max(1, totalHops) * PATH_STEP_MS + 700;
+  return { nodeMap, edgeMap, cycleMs };
 }
 
 /**

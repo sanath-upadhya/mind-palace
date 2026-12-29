@@ -91,7 +91,13 @@ export function HeaderBar({
           </h1>
           <p className="text-xs text-[var(--muted-foreground)] truncate">
             {isLoaded
-              ? `${neuronCount} learned ${neuronCount === 1 ? 'topic' : 'topics'} · ${synapseCount} weighted ${synapseCount === 1 ? 'synapse' : 'synapses'} · ${mode === 'recall' ? 'click the matching neuron to answer' : 'say a topic to watch it fire'}`
+              ? `${neuronCount} learned ${neuronCount === 1 ? 'topic' : 'topics'} · ${synapseCount} weighted ${synapseCount === 1 ? 'synapse' : 'synapses'} · ${
+                  mode === 'recall'
+                    ? 'click the matching neuron to answer'
+                    : mode === 'connect'
+                      ? 'pick two topics to trace their shortest bridge'
+                      : 'say a topic to watch it fire'
+                }`
               : 'Connecting to your neural graph…'}
           </p>
         </div>
@@ -127,6 +133,19 @@ export function HeaderBar({
             }`}
           >
             Recall Challenge
+          </button>
+          <button
+            type="button"
+            aria-pressed={mode === 'connect'}
+            onClick={() => onChangeMode('connect')}
+            data-testid="mode-connect-button"
+            className={`px-3 py-1.5 rounded-md font-medium transition-colors ${
+              mode === 'connect'
+                ? 'bg-[var(--primary)] text-[var(--primary-foreground)]'
+                : 'text-[var(--muted-foreground)] hover:text-[var(--foreground)]'
+            }`}
+          >
+            Connect A → B
           </button>
         </div>
 

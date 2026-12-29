@@ -50,6 +50,16 @@ export interface FireCascade {
   hop2: TriggeredNeuron[];
 }
 
+export interface ShortestPath {
+  from: Neuron;
+  to: Neuron;
+  connected: boolean;
+  neurons: Neuron[];
+  edges: Synapse[];
+  totalHops: number;
+  cumulativeStrength: number;
+}
+
 export interface AiConfig {
   embeddingProvider: string;
   threaderProvider: string;
@@ -139,7 +149,7 @@ export const BRAIN_LOBES: Record<BrainLobe, LobeMeta> = {
   },
 };
 
-export type WorkspaceMode = 'trigger' | 'recall';
+export type WorkspaceMode = 'trigger' | 'recall' | 'connect';
 
 export interface RecallStats {
   totalPrompts: number;

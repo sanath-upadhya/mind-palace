@@ -11,12 +11,14 @@ import {
   hexToRgba,
   hitTestNeuron,
   indexCascade,
+  indexShortestPath,
 } from '../lib/cascade';
 import { BRAIN_LOBES, BRAIN_LOBE_ORDER } from '../types/brain';
 import type {
   BrainLobe,
   FireCascade,
   Neuron,
+  ShortestPath,
   Synapse,
   WorkspaceMode,
 } from '../types/brain';
@@ -25,6 +27,9 @@ export interface BrainCanvasProps {
   neurons: readonly Neuron[];
   synapses: readonly Synapse[];
   cascade: FireCascade | null;
+  shortestPath?: ShortestPath | null;
+  connectFromId?: string | null;
+  connectToId?: string | null;
   mode?: WorkspaceMode;
   statusReadout: string;
   waveNonce: number;
@@ -68,6 +73,9 @@ export function BrainCanvas({
   neurons,
   synapses,
   cascade,
+  shortestPath = null,
+  connectFromId = null,
+  connectToId = null,
   mode = 'trigger',
   statusReadout,
   waveNonce,
@@ -105,7 +113,7 @@ export function BrainCanvas({
 
   useEffect(() => {
     waveStartRef.current = typeof performance !== 'undefined' ? performance.now() : 0;
-  }, [cascade, waveNonce]);
+  }, [cascade, shortestPath, waveNonce]);
 
   const neuronsById = useMemo(() => {
     const map = new Map<string, Neuron>();
@@ -116,6 +124,13 @@ export function BrainCanvas({
   }, [neurons]);
 
   const { nodeMap, edgeMap } = useMemo(() => indexCascade(cascade), [cascade]);
+  const {
+    nodeMap: pathNodeMap,
+    edgeMap: pathEdgeMap,
+    cycleMs: pathCycleMs,
+  } = useMemo(() => indexShortestPath(shortestPath), [shortestPath]);
+  const isConnectMode = mode === 'connect';
+  const hasConnectedBridge = Boolean(isConnectMode && shortestPath?.connected);
   const hoveredId = tooltip?.neuron.id ?? null;
   const reduceMotion = motionPaused || prefersReducedMotion;
 
@@ -239,8 +254,34 @@ export function BrainCanvas({
       }
       ctx.globalAlpha = 1;
 
-      // Soft glowing regional halos around firing neurons
+      // Soft glowing regional halos around firing or bridged neurons
       for (const neuron of neurons) {
+        if (isConnectMode) {
+          const isBridgeNode = pathNodeMap.has(neuron.id);
+          const isEndpoint = neuron.id === connectFromId || neuron.id === connectToId;
+          if (!isBridgeNode && !isEndpoint) {
+            continue;
+          }
+          const lobeColor = isEndpoint ? primaryCol : readLobeColor(neuron.lobe);
+          const intensity = isEndpoint ? 0.28 : 0.16;
+          const radius = isEndpoint ? 84 : 58;
+          const grad = ctx.createRadialGradient(
+            neuron.x,
+            neuron.y,
+            6,
+            neuron.x,
+            neuron.y,
+            radius,
+          );
+          grad.addColorStop(0, hexToRgba(lobeColor, intensity));
+          grad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+          ctx.fillStyle = grad;
+          ctx.beginPath();
+          ctx.arc(neuron.x, neuron.y, radius, 0, Math.PI * 2);
+          ctx.fill();
+          continue;
+        }
+
         const hopInfo = nodeMap.get(neuron.id);
         if (!hopInfo || elapsedMs < hopInfo.arrivalMs) {
           continue;
@@ -266,6 +307,8 @@ export function BrainCanvas({
 
       ctx.restore();
 
+      const cycleElapsedMs = reduceMotion ? Number.POSITIVE_INFINITY : elapsedMs % pathCycleMs;
+
       // 2. Synaptic Axons (Curved quadratic Bézier edges)
       for (const synapse of synapses) {
         const a = neuronsById.get(synapse.sourceId);
@@ -275,9 +318,9 @@ export function BrainCanvas({
         }
 
         const control = getEdgeControlPoint(a, b);
-        const activeEdge = edgeMap.get(
-          canonicalSynapseKey(synapse.sourceId, synapse.targetId),
-        );
+        const edgeKey = canonicalSynapseKey(synapse.sourceId, synapse.targetId);
+        const activeBridgeEdge = isConnectMode ? pathEdgeMap.get(edgeKey) : undefined;
+        const activeEdge = isConnectMode ? undefined : edgeMap.get(edgeKey);
 
         ctx.beginPath();
         ctx.moveTo(a.x, a.y + BRAIN_Y_OFFSET);
@@ -288,7 +331,37 @@ export function BrainCanvas({
           b.y + BRAIN_Y_OFFSET,
         );
 
-        if (activeEdge) {
+        if (activeBridgeEdge) {
+          const startNode = activeBridgeEdge.fromId === a.id ? a : b;
+          const endNode = activeBridgeEdge.fromId === a.id ? b : a;
+          ctx.strokeStyle = hexToRgba(primaryCol, 0.92);
+          ctx.lineWidth = 3.2;
+          ctx.stroke();
+
+          // Sequential traveling pulse marching from A -> ... -> B
+          if (
+            !reduceMotion &&
+            cycleElapsedMs >= activeBridgeEdge.startMs &&
+            cycleElapsedMs <= activeBridgeEdge.arrivalMs
+          ) {
+            const legDuration = Math.max(120, activeBridgeEdge.arrivalMs - activeBridgeEdge.startMs);
+            const legT = (cycleElapsedMs - activeBridgeEdge.startMs) / legDuration;
+            const pt = getQuadraticPoint(
+              { x: startNode.x, y: startNode.y + BRAIN_Y_OFFSET },
+              { cx: control.cx, cy: control.cy + BRAIN_Y_OFFSET },
+              { x: endNode.x, y: endNode.y + BRAIN_Y_OFFSET },
+              legT,
+            );
+            const glow = ctx.createRadialGradient(pt.x, pt.y, 1, pt.x, pt.y, 13);
+            glow.addColorStop(0, '#ffffff');
+            glow.addColorStop(0.38, primaryCol);
+            glow.addColorStop(1, 'rgba(0, 0, 0, 0)');
+            ctx.fillStyle = glow;
+            ctx.beginPath();
+            ctx.arc(pt.x, pt.y, 13, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        } else if (activeEdge) {
           const startNode = activeEdge.fromId === a.id ? a : b;
           const endNode = activeEdge.fromId === a.id ? b : a;
           const travelControl = getEdgeControlPoint(a, b);
@@ -326,24 +399,34 @@ export function BrainCanvas({
             ctx.fill();
           }
         } else {
-          ctx.strokeStyle = hexToRgba(borderCol, 0.35);
+          ctx.strokeStyle = hexToRgba(borderCol, hasConnectedBridge ? 0.14 : 0.35);
           ctx.lineWidth = 1;
           ctx.stroke();
         }
       }
 
       // 3. Neurons (Nodes & labels)
-      const originId = cascade?.origin.id ?? null;
+      const originId = isConnectMode ? null : (cascade?.origin.id ?? null);
       for (const neuron of neurons) {
         const y = neuron.y + BRAIN_Y_OFFSET;
         const lobeCol = readLobeColor(neuron.lobe);
-        const hopInfo = nodeMap.get(neuron.id);
+        const pathInfo = isConnectMode ? pathNodeMap.get(neuron.id) : undefined;
+        const isFrom = isConnectMode && neuron.id === connectFromId;
+        const isTo = isConnectMode && neuron.id === connectToId;
+        const isEndpoint = isFrom || isTo;
+        const hopInfo = isConnectMode ? undefined : nodeMap.get(neuron.id);
         const isLit = Boolean(hopInfo && elapsedMs >= hopInfo.arrivalMs);
         const isOrigin = neuron.id === originId;
         const isHovered = neuron.id === hoveredId;
 
         let radius = 6.5;
-        if (isOrigin) {
+        if (isConnectMode) {
+          if (isEndpoint) {
+            radius = 11;
+          } else if (pathInfo) {
+            radius = 9;
+          }
+        } else if (isOrigin) {
           radius = 10.5;
         } else if (isLit && hopInfo?.hop === 1) {
           radius = 8.5;
@@ -354,9 +437,26 @@ export function BrainCanvas({
           radius += 2;
         }
 
-        // Expanding ripple on origin and newly arrived neurons
+        // Expanding ripple on origin, bridge endpoints, or newly arrived neurons
         if (!reduceMotion) {
-          if (isOrigin) {
+          if (isEndpoint) {
+            const ringProgress = (elapsedMs % 2000) / 2000;
+            ctx.beginPath();
+            ctx.arc(neuron.x, y, radius + ringProgress * 17, 0, Math.PI * 2);
+            ctx.strokeStyle = hexToRgba(primaryCol, (1 - ringProgress) * 0.65);
+            ctx.lineWidth = 1.8;
+            ctx.stroke();
+          } else if (isConnectMode && pathInfo) {
+            const delta = cycleElapsedMs - pathInfo.arrivalMs;
+            if (delta >= 0 && delta < 600) {
+              const ringProgress = delta / 600;
+              ctx.beginPath();
+              ctx.arc(neuron.x, y, radius + ringProgress * 14, 0, Math.PI * 2);
+              ctx.strokeStyle = hexToRgba(primaryCol, (1 - ringProgress) * 0.7);
+              ctx.lineWidth = 1.6;
+              ctx.stroke();
+            }
+          } else if (isOrigin) {
             const ringProgress = (elapsedMs % 2000) / 2000;
             ctx.beginPath();
             ctx.arc(neuron.x, y, radius + ringProgress * 18, 0, Math.PI * 2);
@@ -375,9 +475,27 @@ export function BrainCanvas({
 
         // Core neuron soma
         const isRecallCandidateView = mode === 'recall' && !cascade;
+        const isConnectCandidateView = isConnectMode && !hasConnectedBridge;
         ctx.beginPath();
         ctx.arc(neuron.x, y, radius, 0, Math.PI * 2);
-        if (isRecallCandidateView) {
+        if (isConnectMode) {
+          if (isEndpoint) {
+            ctx.fillStyle = primaryCol;
+            ctx.globalAlpha = 1;
+          } else if (pathInfo) {
+            ctx.fillStyle = lobeCol;
+            ctx.globalAlpha = 1;
+          } else if (isHovered) {
+            ctx.fillStyle = lobeCol;
+            ctx.globalAlpha = 0.9;
+          } else if (isConnectCandidateView) {
+            ctx.fillStyle = lobeCol;
+            ctx.globalAlpha = 0.62;
+          } else {
+            ctx.fillStyle = mutedCol;
+            ctx.globalAlpha = 0.22;
+          }
+        } else if (isRecallCandidateView) {
           ctx.fillStyle = isHovered ? primaryCol : lobeCol;
           ctx.globalAlpha = isHovered ? 1 : 0.76;
         } else if (isOrigin || isLit) {
@@ -393,25 +511,40 @@ export function BrainCanvas({
         ctx.fill();
         ctx.globalAlpha = 1;
 
-        if (isOrigin || isHovered) {
+        if (isOrigin || isEndpoint || isHovered) {
           ctx.strokeStyle = fgCol;
           ctx.lineWidth = 2;
           ctx.stroke();
         }
 
         // Label
-        const isPrimaryLabel = isOrigin || (isLit && hopInfo?.hop === 1);
+        const isBridgeLabel = isConnectMode && Boolean(isEndpoint || pathInfo);
+        const isPrimaryLabel = isOrigin || isBridgeLabel || (isLit && hopInfo?.hop === 1);
         ctx.font = `${isPrimaryLabel ? '600' : '500'} 12px system-ui, -apple-system, sans-serif`;
         ctx.textAlign = 'center';
         ctx.fillStyle =
-          isRecallCandidateView || isOrigin || isLit || isHovered ? fgCol : mutedCol;
+          isRecallCandidateView ||
+          isConnectCandidateView ||
+          isOrigin ||
+          isLit ||
+          isBridgeLabel ||
+          isHovered
+            ? fgCol
+            : mutedCol;
         ctx.globalAlpha =
-          isRecallCandidateView || isOrigin || isLit || isHovered
-            ? isLit && hopInfo?.hop === 2
-              ? 0.86
-              : 1
-            : 0.45;
-        ctx.fillText(neuron.label, neuron.x, y - radius - 6);
+          isBridgeLabel || isOrigin || isHovered || isRecallCandidateView
+            ? 1
+            : isLit
+              ? hopInfo?.hop === 2
+                ? 0.86
+                : 1
+              : isConnectCandidateView
+                ? 0.72
+                : hasConnectedBridge
+                  ? 0.28
+                  : 0.45;
+        const prefix = isFrom && isTo ? 'A/B · ' : isFrom ? 'A · ' : isTo ? 'B · ' : '';
+        ctx.fillText(`${prefix}${neuron.label}`, neuron.x, y - radius - 6);
         ctx.globalAlpha = 1;
       }
 
@@ -419,13 +552,20 @@ export function BrainCanvas({
     },
     [
       cascade,
+      connectFromId,
+      connectToId,
       edgeMap,
+      hasConnectedBridge,
       hoveredId,
+      isConnectMode,
       isLightTheme,
       mode,
       neurons,
       neuronsById,
       nodeMap,
+      pathCycleMs,
+      pathEdgeMap,
+      pathNodeMap,
       reduceMotion,
       synapses,
     ],
@@ -562,8 +702,12 @@ export function BrainCanvas({
               onBlur={() => setTooltip(null)}
               onClick={() => onSelectNeuron(neuron)}
             >
-              {mode === 'recall' ? 'Answer with' : 'Fire'} {neuron.title} (
-              {BRAIN_LOBES[neuron.lobe].shortLabel})
+              {mode === 'recall'
+                ? 'Answer with'
+                : mode === 'connect'
+                  ? 'Select for bridge:'
+                  : 'Fire'}{' '}
+              {neuron.title} ({BRAIN_LOBES[neuron.lobe].shortLabel})
             </button>
           ))}
         </div>
@@ -605,14 +749,26 @@ export function BrainCanvas({
       {/* Footer Legend */}
       <div className="px-4 py-2 border-t border-[var(--border)] flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--muted-foreground)]">
         <span className="flex items-center gap-3">
-          <span>● Origin</span>
-          <span>◉ Hop 1 (Direct trigger)</span>
-          <span>○ Hop 2 (Secondary echo)</span>
+          {isConnectMode ? (
+            <>
+              <span>● A / B endpoint</span>
+              <span>━ Shortest bridge</span>
+              <span>✦ Sequential pulse</span>
+            </>
+          ) : (
+            <>
+              <span>● Origin</span>
+              <span>◉ Hop 1 (Direct trigger)</span>
+              <span>○ Hop 2 (Secondary echo)</span>
+            </>
+          )}
         </span>
         <span>
           {mode === 'recall'
             ? 'Click or select the matching neuron to answer'
-            : 'Click any neuron to fire from it'}
+            : mode === 'connect'
+              ? 'Click neurons to fill From (A) and To (B)'
+              : 'Click any neuron to fire from it'}
         </span>
       </div>
     </div>
