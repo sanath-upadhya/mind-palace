@@ -17,6 +17,13 @@
 # automatic; compose/script/systemd changes are pulled manually. The postgres
 # volume (mindpalace_pgdata) is never touched.
 #
+# Switched off on purpose: when App controls on sanathupadhya.com (server-edge's app-switch)
+# has Mind Palace switched off, it's listed in /var/lib/app-switch/off.json, and this deployer
+# does nothing at all, not even a pull. Without this, its stopped containers would look like "no
+# running release" and the next cycle would start them again within 5 minutes. Switching it on
+# again in App controls removes it from that file, and the next cycle deploys any newer release
+# as usual.
+#
 # Optional environment overrides:
 #   MINDPALACE_APP_DIR       compose directory (default /opt/mind-palace)
 #   MINDPALACE_COMPOSE_FILE  compose file (default docker-compose.prod.yml)
@@ -24,6 +31,7 @@
 #   MINDPALACE_WEB_IMAGE     web image (default GHCR :latest)
 #   MINDPALACE_HEALTH_URL    web health endpoint (default http://127.0.0.1:3500/healthz)
 #   MINDPALACE_API_HEALTH_URL API health endpoint (default http://127.0.0.1:3500/api/health)
+#   MINDPALACE_SWITCH_OFF_FILE App controls' list of switched-off apps (default /var/lib/app-switch/off.json)
 
 set -uo pipefail
 
@@ -49,6 +57,12 @@ exec 9>"$APP_DIR/.deploy.lock"
 if ! flock -n 9; then
   log "another deploy is already running; skipping this cycle"
   exit 0
+fi
+
+# Switched off on purpose with App controls (see the top of this file): leave it off.
+SWITCH_OFF_FILE="${MINDPALACE_SWITCH_OFF_FILE:-/var/lib/app-switch/off.json}"
+if [ -f "$SWITCH_OFF_FILE" ] && grep -q '"mind"' "$SWITCH_OFF_FILE"; then
+  exit 0  # quiet: this runs every 5 minutes while the app is off
 fi
 
 check_health() {
