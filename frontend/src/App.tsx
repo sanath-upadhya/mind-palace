@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   BrainApiError,
   clearOwnerToken,
@@ -20,6 +20,8 @@ import {
   verifyOwnerToken,
 } from './api/brainApi';
 import { BrainCanvas } from './components/BrainCanvas';
+
+const Brain3DCanvas = lazy(() => import('./components/Brain3DCanvas'));
 import { BrainEmptyErrorState } from './components/BrainEmptyErrorState';
 import { HeaderBar } from './components/HeaderBar';
 import { NeuronModal } from './components/NeuronModal';
@@ -60,6 +62,7 @@ export function App() {
   const [isFiring, setIsFiring] = useState<boolean>(false);
   const [waveNonce, setWaveNonce] = useState<number>(0);
   const [motionPaused, setMotionPaused] = useState<boolean>(false);
+  const [viewDimension, setViewDimension] = useState<'2d' | '3d'>('2d');
   const [isLightTheme, setIsLightTheme] = useState<boolean>(() => {
     if (typeof document === 'undefined') {
       return false;
@@ -763,19 +766,81 @@ export function App() {
             />
           )}
 
-          {loadState === 'ready' && snapshot && hasNeurons && (
-            <BrainCanvas
-              neurons={snapshot.neurons}
-              synapses={snapshot.synapses}
-              cascade={displayedCascade}
-              mode={mode}
-              statusReadout={statusReadout}
-              waveNonce={waveNonce}
-              motionPaused={motionPaused}
-              isLightTheme={isLightTheme}
-              onSelectNeuron={handleSelectNeuron}
-            />
-          )}
+          {loadState === 'ready' && snapshot && hasNeurons && (() => {
+            const viewToggle = (
+              <div
+                role="group"
+                aria-label="Brain view dimension"
+                data-testid="brain-view-toggle"
+                className="inline-flex items-center rounded-lg border border-[var(--border)] bg-[var(--background)] p-0.5 text-[11px] font-medium shrink-0"
+              >
+                <button
+                  type="button"
+                  aria-pressed={viewDimension === '2d'}
+                  onClick={() => setViewDimension('2d')}
+                  className={`px-2 py-0.5 rounded-md transition-colors cursor-pointer ${
+                    viewDimension === '2d'
+                      ? 'bg-[var(--primary)] text-[var(--primary-foreground)]'
+                      : 'text-[var(--muted-foreground)] hover:text-[var(--foreground)]'
+                  }`}
+                >
+                  2D
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={viewDimension === '3d'}
+                  onClick={() => setViewDimension('3d')}
+                  className={`px-2 py-0.5 rounded-md transition-colors cursor-pointer ${
+                    viewDimension === '3d'
+                      ? 'bg-[var(--primary)] text-[var(--primary-foreground)]'
+                      : 'text-[var(--muted-foreground)] hover:text-[var(--foreground)]'
+                  }`}
+                >
+                  3D
+                </button>
+              </div>
+            );
+
+            return viewDimension === '3d' ? (
+              <Suspense
+                fallback={
+                  <div
+                    data-testid="brain-3d-loading"
+                    className="rounded-2xl border border-[var(--border)] bg-[var(--card)] flex-1 min-h-[420px] flex items-center justify-center text-xs text-[var(--muted-foreground)]"
+                  >
+                    Loading 3D anatomical brain…
+                  </div>
+                }
+              >
+                <Brain3DCanvas
+                  neurons={snapshot.neurons}
+                  synapses={snapshot.synapses}
+                  cascade={displayedCascade}
+                  mode={mode}
+                  statusReadout={statusReadout}
+                  waveNonce={waveNonce}
+                  motionPaused={motionPaused}
+                  isLightTheme={isLightTheme}
+                  onSelectNeuron={handleSelectNeuron}
+                  headerControls={viewToggle}
+                  onSwitchTo2D={() => setViewDimension('2d')}
+                />
+              </Suspense>
+            ) : (
+              <BrainCanvas
+                neurons={snapshot.neurons}
+                synapses={snapshot.synapses}
+                cascade={displayedCascade}
+                mode={mode}
+                statusReadout={statusReadout}
+                waveNonce={waveNonce}
+                motionPaused={motionPaused}
+                isLightTheme={isLightTheme}
+                onSelectNeuron={handleSelectNeuron}
+                headerControls={viewToggle}
+              />
+            );
+          })()}
         </div>
 
         {mode === 'recall' ? (
