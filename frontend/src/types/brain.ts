@@ -161,6 +161,34 @@ export interface RecallStats {
   totalCorrect: number;
 }
 
+export type MemoryHeatStatus = 'STRONG' | 'FADING' | 'DUE' | 'UNTRACKED';
+
+export interface NeuronHeat {
+  neuronId: string;
+  lobe: BrainLobe;
+  heat: number;
+  status: MemoryHeatStatus;
+  promptCount: number;
+  dueCount: number;
+  bestStreak: number;
+  lastReviewedAt: string | null;
+  nextReviewAt: string | null;
+}
+
+export interface LobeHeatSummary {
+  lobe: BrainLobe;
+  averageHeat: number;
+  trackedCount: number;
+  dueCount: number;
+  untrackedCount: number;
+}
+
+export interface RecallHeatmap {
+  generatedAt: string;
+  neurons: NeuronHeat[];
+  lobes: LobeHeatSummary[];
+}
+
 export interface RecallPrompt {
   id: string;
   prompt: string;

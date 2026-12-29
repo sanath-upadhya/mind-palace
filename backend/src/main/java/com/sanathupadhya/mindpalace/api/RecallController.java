@@ -1,6 +1,7 @@
 package com.sanathupadhya.mindpalace.api;
 
 import com.sanathupadhya.mindpalace.auth.OwnerAuthContext;
+import com.sanathupadhya.mindpalace.domain.RecallHeatmap;
 import com.sanathupadhya.mindpalace.domain.RecallPrompt;
 import com.sanathupadhya.mindpalace.domain.RecallStats;
 import com.sanathupadhya.mindpalace.service.RecallService;
@@ -66,6 +67,15 @@ public class RecallController {
     ) {
         boolean effectivePublishedOnly = OwnerAuthContext.from(request).effectivePublishedOnly(publishedOnly);
         return recallService.stats(effectivePublishedOnly);
+    }
+
+    @GetMapping("/heatmap")
+    public RecallHeatmap getHeatmap(
+            @RequestParam(defaultValue = "false") boolean publishedOnly,
+            HttpServletRequest request
+    ) {
+        boolean effectivePublishedOnly = OwnerAuthContext.from(request).effectivePublishedOnly(publishedOnly);
+        return recallService.heatmap(effectivePublishedOnly);
     }
 
     @GetMapping("/prompts")

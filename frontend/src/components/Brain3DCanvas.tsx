@@ -9,9 +9,14 @@ import {
 } from '../lib/brain3dLayout';
 import type { Brain3DPoint } from '../lib/brain3dLayout';
 import { canonicalSynapseKey, indexCascade, indexShortestPath } from '../lib/cascade';
+import { getHeatColor, indexHeatmapByNeuron } from '../lib/memoryHeat';
 import { BRAIN_LOBES, BRAIN_LOBE_ORDER } from '../types/brain';
 import type { BrainLobe, Neuron } from '../types/brain';
 import type { BrainCanvasProps } from './BrainCanvas';
+import {
+  MemoryHeatLegendBar,
+  NeuronHeatTooltipDetails,
+} from './MemoryHeatOverlay';
 
 export interface Brain3DCanvasProps extends BrainCanvasProps {
   onSwitchTo2D?: () => void;
@@ -325,6 +330,9 @@ export function Brain3DCanvas({
   isLightTheme,
   onSelectNeuron,
   headerControls,
+  memoryHeatEnabled = false,
+  heatmap = null,
+  onStartRecall,
   onSwitchTo2D,
 }: Brain3DCanvasProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -352,6 +360,7 @@ export function Brain3DCanvas({
   });
 
   const positions3D = useMemo(() => projectNeuronsTo3D(neurons), [neurons]);
+  const heatmapByNeuron = useMemo(() => indexHeatmapByNeuron(heatmap), [heatmap]);
   const { nodeMap, edgeMap } = useMemo(() => indexCascade(cascade), [cascade]);
   const {
     nodeMap: pathNodeMap,
@@ -372,6 +381,8 @@ export function Brain3DCanvas({
     pathNodeMap,
     pathEdgeMap,
     pathCycleMs,
+    memoryHeatEnabled,
+    heatmapByNeuron,
     mode,
     reduceMotion,
     isLightTheme,
@@ -388,6 +399,8 @@ export function Brain3DCanvas({
       pathNodeMap,
       pathEdgeMap,
       pathCycleMs,
+      memoryHeatEnabled,
+      heatmapByNeuron,
       mode,
       reduceMotion,
       isLightTheme,
@@ -398,7 +411,9 @@ export function Brain3DCanvas({
     connectFromId,
     connectToId,
     edgeMap,
+    heatmapByNeuron,
     isLightTheme,
+    memoryHeatEnabled,
     mode,
     nodeMap,
     onSelectNeuron,
@@ -525,6 +540,7 @@ export function Brain3DCanvas({
     const primaryColorTmp = new THREE.Color();
     const pulsePosTmp = new THREE.Vector3();
     const borderColorTmp = new THREE.Color();
+    const heatColorTmp = new THREE.Color();
 
     let rafId = 0;
     const renderFrame = (timestamp: number) => {
@@ -665,7 +681,7 @@ export function Brain3DCanvas({
         }
       }
 
-      // Update neurons (lobe color, cascade/bridge glow, dimming, hover, ripples)
+      // Update neurons (lobe color, memory heat overlay, cascade/bridge glow, dimming, hover, ripples)
       for (const visual of neuronVisualsRef.current.values()) {
         const pathInfo = isConnectModeFrame
           ? current.pathNodeMap.get(visual.neuron.id)
@@ -678,6 +694,14 @@ export function Brain3DCanvas({
         const isLit = Boolean(hopInfo && elapsedMs >= hopInfo.arrivalMs);
         const isOrigin = visual.neuron.id === originId;
         const isHovered = visual.neuron.id === hoveredId;
+        const heatEnabled = current.memoryHeatEnabled;
+        const heatInfo = heatEnabled
+          ? current.heatmapByNeuron.get(visual.neuron.id)
+          : undefined;
+        const heatStatus = heatInfo?.status ?? 'UNTRACKED';
+        if (heatEnabled) {
+          heatColorTmp.set(getHeatColor(heatStatus, current.isLightTheme));
+        }
 
         let targetScale = 1.0;
         if (isConnectModeFrame) {
@@ -692,6 +716,10 @@ export function Brain3DCanvas({
           targetScale = 1.28;
         } else if (isLit && hopInfo?.hop === 2) {
           targetScale = 1.1;
+        } else if (heatEnabled && heatStatus === 'STRONG') {
+          targetScale = 1.18;
+        } else if (heatEnabled && heatStatus === 'UNTRACKED') {
+          targetScale = 0.84;
         }
         if (isHovered) {
           targetScale += 0.25;
@@ -705,15 +733,23 @@ export function Brain3DCanvas({
             visual.mesh.material.emissiveIntensity = 0.92;
             visual.mesh.material.opacity = 1;
           } else if (pathInfo) {
-            visual.mesh.material.color.copy(visual.baseColor);
-            visual.mesh.material.emissive.copy(visual.baseColor);
+            const c = heatEnabled ? heatColorTmp : visual.baseColor;
+            visual.mesh.material.color.copy(c);
+            visual.mesh.material.emissive.copy(c);
             visual.mesh.material.emissiveIntensity = 0.65;
             visual.mesh.material.opacity = 1;
           } else if (isHovered) {
-            visual.mesh.material.color.copy(visual.baseColor);
-            visual.mesh.material.emissive.copy(visual.baseColor);
+            const c = heatEnabled ? heatColorTmp : visual.baseColor;
+            visual.mesh.material.color.copy(c);
+            visual.mesh.material.emissive.copy(c);
             visual.mesh.material.emissiveIntensity = 0.45;
             visual.mesh.material.opacity = 0.92;
+          } else if (heatEnabled) {
+            visual.mesh.material.color.copy(heatColorTmp);
+            visual.mesh.material.emissive.copy(heatColorTmp);
+            visual.mesh.material.emissiveIntensity =
+              heatStatus === 'STRONG' ? 0.52 : heatStatus === 'DUE' ? 0.34 : heatStatus === 'FADING' ? 0.22 : 0;
+            visual.mesh.material.opacity = heatStatus === 'UNTRACKED' ? 0.32 : 0.86;
           } else if (isConnectCandidateView) {
             visual.mesh.material.color.copy(visual.baseColor);
             visual.mesh.material.emissive.copy(visual.baseColor);
@@ -725,6 +761,28 @@ export function Brain3DCanvas({
             visual.mesh.material.emissiveIntensity = 0;
             visual.mesh.material.opacity = 0.2;
           }
+        } else if (heatEnabled) {
+          visual.mesh.material.color.copy(heatColorTmp);
+          visual.mesh.material.emissive.copy(heatColorTmp);
+          visual.mesh.material.emissiveIntensity = isOrigin
+            ? 0.9
+            : heatStatus === 'STRONG'
+              ? 0.55 + (heatInfo?.heat ?? 0.8) * 0.35
+              : heatStatus === 'DUE'
+                ? 0.4
+                : heatStatus === 'FADING'
+                  ? 0.24
+                  : 0;
+          visual.mesh.material.opacity =
+            isOrigin || isHovered
+              ? 1
+              : heatStatus === 'STRONG'
+                ? 0.98
+                : heatStatus === 'DUE'
+                  ? 0.92
+                  : heatStatus === 'FADING'
+                    ? 0.82
+                    : 0.34;
         } else if (isRecallCandidateView) {
           visual.mesh.material.color.copy(isHovered ? primaryColorTmp : visual.baseColor);
           visual.mesh.material.emissive.copy(isHovered ? primaryColorTmp : visual.baseColor);
@@ -752,30 +810,40 @@ export function Brain3DCanvas({
         }
 
         // Soft volumetric halo
-        if (isOrigin || isEndpoint || pathInfo || isLit || isHovered) {
+        const showHeatHalo = heatEnabled && heatStatus !== 'UNTRACKED';
+        if (isOrigin || isEndpoint || pathInfo || isLit || isHovered || showHeatHalo) {
           visual.halo.visible = true;
           visual.halo.material.color.copy(
             isEndpoint || (isRecallCandidateView && isHovered)
               ? primaryColorTmp
-              : visual.baseColor,
+              : heatEnabled
+                ? heatColorTmp
+                : visual.baseColor,
           );
           visual.halo.material.opacity = isEndpoint || isOrigin
             ? 0.28
-            : pathInfo || hopInfo?.hop === 1
-              ? 0.18
-              : 0.11;
-          visual.halo.scale.setScalar(isEndpoint || isOrigin ? 2.65 : 1.95);
+            : showHeatHalo
+              ? heatStatus === 'STRONG'
+                ? 0.24
+                : 0.14
+              : pathInfo || hopInfo?.hop === 1
+                ? 0.18
+                : 0.11;
+          visual.halo.scale.setScalar(
+            isEndpoint || isOrigin ? 2.65 : heatEnabled && heatStatus === 'STRONG' ? 2.3 : 1.95,
+          );
         } else {
           visual.halo.visible = false;
         }
 
-        // Expanding ripple ring facing camera
+        // Expanding ripple / soft DUE pulse ring facing camera
         const showConnectStepRipple =
           !current.reduceMotion &&
           isConnectModeFrame &&
           pathInfo &&
           cycleElapsedMs >= pathInfo.arrivalMs &&
           cycleElapsedMs - pathInfo.arrivalMs < 650;
+        const showDueHeatRing = heatEnabled && heatStatus === 'DUE';
 
         if (
           !current.reduceMotion &&
@@ -793,9 +861,22 @@ export function Brain3DCanvas({
           visual.ring.quaternion.copy(camera.quaternion);
           visual.ring.scale.setScalar(1 + ringProgress * (isEndpoint || isOrigin ? 2.4 : 1.8));
           visual.ring.material.color.copy(
-            isEndpoint || showConnectStepRipple ? primaryColorTmp : visual.baseColor,
+            isEndpoint || showConnectStepRipple
+              ? primaryColorTmp
+              : heatEnabled
+                ? heatColorTmp
+                : visual.baseColor,
           );
           visual.ring.material.opacity = (1 - ringProgress) * 0.65;
+        } else if (showDueHeatRing) {
+          const pulse = current.reduceMotion
+            ? 0.5
+            : 0.5 + 0.5 * Math.sin((timestamp / 550) + (visual.point.x * 1.4));
+          visual.ring.visible = true;
+          visual.ring.quaternion.copy(camera.quaternion);
+          visual.ring.scale.setScalar(1.18 + pulse * 0.42);
+          visual.ring.material.color.copy(heatColorTmp);
+          visual.ring.material.opacity = 0.45 + pulse * 0.35;
         } else {
           visual.ring.visible = false;
         }
@@ -809,13 +890,16 @@ export function Brain3DCanvas({
           isOrigin ||
           isLit ||
           isBridgeLabel ||
-          isHovered;
+          isHovered ||
+          (heatEnabled && heatStatus !== 'UNTRACKED');
         visual.labelSprite.material.opacity = labelActive
           ? isPrimaryLabel || isHovered
             ? 1
-            : isConnectCandidateView
-              ? 0.72
-              : 0.86
+            : heatEnabled && heatStatus !== 'UNTRACKED'
+              ? 0.92
+              : isConnectCandidateView
+                ? 0.72
+                : 0.86
           : hasConnectedBridge
             ? 0.24
             : 0.36;
@@ -1155,6 +1239,14 @@ export function Brain3DCanvas({
         </div>
       </div>
 
+      {memoryHeatEnabled && (
+        <MemoryHeatLegendBar
+          heatmap={heatmap}
+          isLightTheme={isLightTheme}
+          onStartRecall={onStartRecall}
+        />
+      )}
+
       {/* Interactive 3D WebGL Brain Stage */}
       <div
         ref={containerRef}
@@ -1264,6 +1356,9 @@ export function Brain3DCanvas({
             <p className="text-[var(--muted-foreground)] leading-snug">
               {tooltip.neuron.summary}
             </p>
+            {memoryHeatEnabled && heatmapByNeuron.get(tooltip.neuron.id) && (
+              <NeuronHeatTooltipDetails heat={heatmapByNeuron.get(tooltip.neuron.id)!} />
+            )}
           </div>
         )}
       </div>

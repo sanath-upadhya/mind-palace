@@ -11,6 +11,7 @@ import type {
   NeuronEnrichmentResult,
   NextRecallChallenge,
   RecallAnswerResult,
+  RecallHeatmap,
   RecallPrompt,
   RecallStats,
   ShortestPath,
@@ -431,6 +432,27 @@ export async function fetchRecallStats(
       totalCorrect: 0,
     }
   );
+}
+
+export async function fetchRecallHeatmap(
+  options?: ApiRequestOptions,
+): Promise<RecallHeatmap> {
+  const publishedOnly = options?.publishedOnly ?? false;
+  const params = new URLSearchParams({
+    publishedOnly: String(publishedOnly),
+  });
+  const data = await requestJson<RecallHeatmap>(
+    `/api/recall/heatmap?${params.toString()}`,
+    {
+      baseUrl: options?.baseUrl,
+      signal: options?.signal,
+    },
+  );
+  return {
+    generatedAt: data?.generatedAt ?? new Date().toISOString(),
+    neurons: Array.isArray(data?.neurons) ? data.neurons : [],
+    lobes: Array.isArray(data?.lobes) ? data.lobes : [],
+  };
 }
 
 export async function createRecallPrompt(

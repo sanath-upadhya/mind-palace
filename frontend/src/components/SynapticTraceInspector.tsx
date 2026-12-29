@@ -2,6 +2,11 @@ import { useEffect, useId, useMemo, useState } from 'react';
 import type { FormEvent } from 'react';
 import { BrainApiError } from '../api/brainApi';
 import { formatStrengthPercent } from '../lib/cascade';
+import {
+  MEMORY_HEAT_META,
+  formatHeatPercent,
+  formatLastReviewed,
+} from '../lib/memoryHeat';
 import { BRAIN_LOBES, SYNAPSE_KIND_SUGGESTIONS } from '../types/brain';
 import type {
   CreateRecallPromptPayload,
@@ -9,6 +14,7 @@ import type {
   EnrichmentStatus,
   FireCascade,
   Neuron,
+  NeuronHeat,
 } from '../types/brain';
 
 export interface SynapticTraceInspectorProps {
@@ -21,6 +27,8 @@ export interface SynapticTraceInspectorProps {
   onCreateSynapse?: (payload: CreateSynapsePayload) => Promise<void>;
   onDeleteSynapse?: (sourceId: string, targetId: string) => Promise<void>;
   onCreateRecallPrompt?: (payload: CreateRecallPromptPayload) => Promise<void>;
+  memoryHeatEnabled?: boolean;
+  originHeat?: NeuronHeat | null;
 }
 
 const ENRICHMENT_META: Record<
@@ -57,6 +65,8 @@ export function SynapticTraceInspector({
   onCreateSynapse,
   onDeleteSynapse,
   onCreateRecallPrompt,
+  memoryHeatEnabled = false,
+  originHeat = null,
 }: SynapticTraceInspectorProps) {
   const originId = cascade?.origin.id ?? null;
 
@@ -332,6 +342,47 @@ export function SynapticTraceInspector({
         <p className="text-[11px] text-[var(--muted-foreground)]">
           Enrichment: {enrichment.description}
         </p>
+
+        {memoryHeatEnabled && originHeat && (() => {
+          const heatMeta =
+            MEMORY_HEAT_META[originHeat.status] ?? MEMORY_HEAT_META.UNTRACKED;
+          return (
+            <div
+              data-testid="inspector-memory-heat"
+              className="rounded-lg border border-[var(--border)] bg-[var(--background)] px-2.5 py-2 flex flex-col gap-1.5 text-[11px]"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[var(--muted-foreground)] font-medium">
+                  Memory Heat
+                </span>
+                <div className="flex items-center gap-1.5">
+                  <span
+                    data-testid="inspector-memory-heat-score"
+                    className="font-mono font-semibold text-[var(--foreground)]"
+                  >
+                    {formatHeatPercent(originHeat.heat)}
+                  </span>
+                  <span
+                    data-testid="inspector-memory-heat-status"
+                    className={`inline-flex items-center gap-1 rounded-full border px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide ${heatMeta.badgeClasses}`}
+                  >
+                    <span aria-hidden="true">{heatMeta.symbol}</span>
+                    <span>{heatMeta.label}</span>
+                  </span>
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] text-[var(--muted-foreground)]">
+                <span data-testid="inspector-memory-last-reviewed">
+                  Last reviewed: {formatLastReviewed(originHeat.lastReviewedAt)}
+                </span>
+                <span data-testid="inspector-memory-due-count">
+                  {originHeat.dueCount} due
+                  {originHeat.bestStreak > 0 ? ` · Best streak ${originHeat.bestStreak}` : ''}
+                </span>
+              </div>
+            </div>
+          );
+        })()}
 
         {origin.tags.length > 0 && (
           <div className="flex flex-wrap items-center gap-1 pt-0.5">

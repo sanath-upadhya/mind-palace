@@ -2,6 +2,7 @@ package com.sanathupadhya.mindpalace.service;
 
 import com.sanathupadhya.mindpalace.domain.FireCascade;
 import com.sanathupadhya.mindpalace.domain.Neuron;
+import com.sanathupadhya.mindpalace.domain.RecallHeatmap;
 import com.sanathupadhya.mindpalace.domain.RecallPrompt;
 import com.sanathupadhya.mindpalace.domain.RecallStats;
 import com.sanathupadhya.mindpalace.repository.NeuronRepository;
@@ -140,6 +141,13 @@ public class RecallService {
 
     public RecallStats stats(boolean publishedOnly) {
         return recallRepository.getStats(publishedOnly, clock.instant(), RecallMasteryCalculator.MASTERY_THRESHOLD);
+    }
+
+    public RecallHeatmap heatmap(boolean publishedOnly) {
+        Instant now = clock.instant();
+        List<Neuron> neurons = neuronRepository.findAll(publishedOnly);
+        List<RecallPrompt> prompts = recallRepository.findAll(publishedOnly);
+        return RecallMasteryCalculator.computeHeatmap(neurons, prompts, now);
     }
 
     public List<RecallPrompt> listPrompts(boolean publishedOnly) {
