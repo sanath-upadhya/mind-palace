@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { MouseEvent } from 'react';
+import type { MouseEvent, ReactNode } from 'react';
 import {
   BRAIN_VIEWBOX_HEIGHT,
   BRAIN_VIEWBOX_WIDTH,
@@ -31,6 +31,7 @@ export interface BrainCanvasProps {
   motionPaused: boolean;
   isLightTheme: boolean;
   onSelectNeuron: (neuron: Neuron) => void;
+  headerControls?: ReactNode;
 }
 
 interface TooltipPosition {
@@ -73,6 +74,7 @@ export function BrainCanvas({
   motionPaused,
   isLightTheme,
   onSelectNeuron,
+  headerControls,
 }: BrainCanvasProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const waveStartRef = useRef<number>(
@@ -521,14 +523,17 @@ export function BrainCanvas({
             );
           })}
         </div>
-        <span
-          role="status"
-          aria-live="polite"
-          data-testid="status-readout"
-          className="font-mono text-[var(--foreground)]"
-        >
-          {statusReadout}
-        </span>
+        <div className="flex items-center gap-3 ml-auto">
+          {headerControls}
+          <span
+            role="status"
+            aria-live="polite"
+            data-testid="status-readout"
+            className="font-mono text-[var(--foreground)]"
+          >
+            {statusReadout}
+          </span>
+        </div>
       </div>
 
       {/* Interactive Anatomical Canvas Stage */}
