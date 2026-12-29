@@ -1,0 +1,139 @@
+#!/usr/bin/env bash
+# Pull-based release deployer for Mind Palace (mind.sanathupadhya.com).
+#
+# Run by mind-palace-deploy.timer every ~5 minutes as:
+#   bash /opt/mind-palace/deploy/auto-deploy.sh
+#
+# Flow:
+#   1. Pull ghcr.io/sanath-upadhya/mind-palace-backend:latest and
+#      ghcr.io/sanath-upadhya/mind-palace-web:latest.
+#   2. If both image IDs match the running containers, exit quietly.
+#   3. Otherwise tag the currently running images for rollback, bring up the
+#      new images via docker-compose.prod.yml, and check /healthz + /api/health.
+#   4. If health checks fail, record the failed pair in .deploy-state (so it is
+#      not retried every 5 minutes) and roll back to the previous images.
+#
+# Deliberately NOT done here: `git pull` of this checkout. Image releases are
+# automatic; compose/script/systemd changes are pulled manually. The postgres
+# volume (mindpalace_pgdata) is never touched.
+#
+# Optional environment overrides:
+#   MINDPALACE_APP_DIR       compose directory (default /opt/mind-palace)
+#   MINDPALACE_COMPOSE_FILE  compose file (default docker-compose.prod.yml)
+#   MINDPALACE_BACKEND_IMAGE backend image (default GHCR :latest)
+#   MINDPALACE_WEB_IMAGE     web image (default GHCR :latest)
+#   MINDPALACE_HEALTH_URL    web health endpoint (default http://127.0.0.1:3500/healthz)
+#   MINDPALACE_API_HEALTH_URL API health endpoint (default http://127.0.0.1:3500/api/health)
+
+set -uo pipefail
+
+APP_DIR="${MINDPALACE_APP_DIR:-/opt/mind-palace}"
+COMPOSE_FILE="${MINDPALACE_COMPOSE_FILE:-docker-compose.prod.yml}"
+BACKEND_IMAGE="${MINDPALACE_BACKEND_IMAGE:-ghcr.io/sanath-upadhya/mind-palace-backend:latest}"
+WEB_IMAGE="${MINDPALACE_WEB_IMAGE:-ghcr.io/sanath-upadhya/mind-palace-web:latest}"
+HEALTH_URL="${MINDPALACE_HEALTH_URL:-http://127.0.0.1:3500/healthz}"
+API_HEALTH_URL="${MINDPALACE_API_HEALTH_URL:-http://127.0.0.1:3500/api/health}"
+ROLLBACK_BACKEND="mind-palace-backend:rollback"
+ROLLBACK_WEB="mind-palace-web:rollback"
+STATE_FILE="$APP_DIR/.deploy-state"
+UP_TIMEOUT=300
+
+log() {
+  printf '%s mind-palace-deploy: %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$*"
+}
+
+cd "$APP_DIR" || { log "ERROR: cannot cd to $APP_DIR"; exit 1; }
+
+# One deploy at a time; a slow pull/restart must not stack up timer runs.
+exec 9>"$APP_DIR/.deploy.lock"
+if ! flock -n 9; then
+  log "another deploy is already running; skipping this cycle"
+  exit 0
+fi
+
+check_health() {
+  local attempt
+  for attempt in 1 2 3 4 5 6; do
+    if curl -sf --max-time 5 "$HEALTH_URL" >/dev/null \
+      && curl -sf --max-time 5 "$API_HEALTH_URL" >/dev/null; then
+      return 0
+    fi
+    sleep 5
+  done
+  return 1
+}
+
+compose_up() {
+  MINDPALACE_BACKEND_IMAGE="$1" MINDPALACE_WEB_IMAGE="$2" \
+    timeout "$UP_TIMEOUT" docker compose -f "$COMPOSE_FILE" up --detach --wait
+}
+
+running_image_id() {
+  local service="$1" cid
+  cid="$(docker compose -f "$COMPOSE_FILE" ps -q "$service" 2>/dev/null || true)"
+  if [ -n "$cid" ]; then
+    docker inspect --format '{{.Image}}' "$cid" 2>/dev/null || true
+  fi
+}
+
+if ! docker pull --quiet "$BACKEND_IMAGE" >/dev/null; then
+  log "ERROR: docker pull $BACKEND_IMAGE failed (registry unreachable or package not public?)"
+  exit 1
+fi
+if ! docker pull --quiet "$WEB_IMAGE" >/dev/null; then
+  log "ERROR: docker pull $WEB_IMAGE failed (registry unreachable or package not public?)"
+  exit 1
+fi
+
+pulled_backend_id="$(docker image inspect --format '{{.Id}}' "$BACKEND_IMAGE")"
+pulled_web_id="$(docker image inspect --format '{{.Id}}' "$WEB_IMAGE")"
+pulled_pair="${pulled_backend_id}|${pulled_web_id}"
+
+running_backend_id="$(running_image_id backend)"
+running_web_id="$(running_image_id web)"
+running_pair="${running_backend_id}|${running_web_id}"
+
+if [ "$pulled_pair" = "$running_pair" ]; then
+  exit 0
+fi
+
+if [ -f "$STATE_FILE" ]; then
+  failed_pair="$(head -n 1 "$STATE_FILE")"
+  if [ "$pulled_pair" = "$failed_pair" ]; then
+    log "skipping $pulled_pair: this release failed a previous deploy; push a fixed release to retry"
+    exit 0
+  fi
+fi
+
+log "new release backend=$pulled_backend_id web=$pulled_web_id (running backend=${running_backend_id:-none} web=${running_web_id:-none}); deploying"
+
+rollback_available=0
+if [ -n "$running_backend_id" ] && [ -n "$running_web_id" ]; then
+  if docker tag "$running_backend_id" "$ROLLBACK_BACKEND" 2>/dev/null \
+    && docker tag "$running_web_id" "$ROLLBACK_WEB" 2>/dev/null; then
+    rollback_available=1
+  else
+    log "WARNING: could not tag running images for rollback; rollback will NOT be available for this deploy"
+  fi
+fi
+
+if compose_up "$BACKEND_IMAGE" "$WEB_IMAGE" && check_health; then
+  rm -f "$STATE_FILE"
+  log "deploy OK: backend=$pulled_backend_id web=$pulled_web_id, health checks passed"
+  exit 0
+fi
+
+log "ERROR: deploy failed health checks; recording failed release pair"
+printf '%s\nfailed %s\n' "$pulled_pair" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >"$STATE_FILE"
+
+if [ "$rollback_available" -eq 1 ]; then
+  log "rolling back to previous backend=$running_backend_id web=$running_web_id"
+  if compose_up "$ROLLBACK_BACKEND" "$ROLLBACK_WEB" && check_health; then
+    log "rollback OK: previous version restored and healthy"
+  else
+    log "ERROR: rollback also failed health checks; manual intervention needed"
+  fi
+else
+  log "ERROR: no rollback images available; manual intervention needed"
+fi
+exit 1

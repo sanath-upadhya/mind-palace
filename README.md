@@ -118,6 +118,32 @@ Mind Palace runs as a self-contained Compose project (`mind-palace` in `/opt/min
 - `POST /api/enrichment/run`, `POST /api/enrichment/{neuronId}` — batch-enrich `PENDING` neurons or re-enrich a single neuron (requires owner token)
 - `GET /api/recall/next`, `POST /api/recall/answer`, `GET /api/recall/stats`, `GET/POST/DELETE /api/recall/prompts` — Active Recall with spaced-repetition mastery & streak tracking (`POST/DELETE /api/recall/prompts` require owner token)
 
+## Release & Auto-Deploy (GHCR + systemd)
+Cutting a `v*.*.*` tag on `main` triggers [`.github/workflows/release.yml`](.github/workflows/release.yml), which verifies the tag is on `main`, runs backend & frontend tests, and pushes both images to GHCR:
+- `ghcr.io/sanath-upadhya/mind-palace-backend:vX.Y.Z` (and `:latest`)
+- `ghcr.io/sanath-upadhya/mind-palace-web:vX.Y.Z` (and `:latest`)
+
+On the VPS, [`deploy/auto-deploy.sh`](deploy/auto-deploy.sh) (run every 5 minutes by `mind-palace-deploy.timer`) pulls `:latest`, restarts the stack only when an image ID changes, verifies `/healthz` and `/api/health`, and automatically rolls back if health checks fail.
+
+### One-time VPS setup
+```bash
+# 1. Pull the repo changes containing deploy/
+cd /opt/mind-palace && git pull --ff-only origin main
+chmod +x /opt/mind-palace/deploy/auto-deploy.sh
+
+# 2. Install & enable the systemd timer (checks every 5 minutes)
+sudo cp /opt/mind-palace/deploy/systemd/mind-palace-deploy.{service,timer} /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now mind-palace-deploy.timer
+
+# 3. Verify timer status (and optionally trigger once)
+sudo systemctl list-timers mind-palace-deploy.timer
+sudo systemctl start mind-palace-deploy.service
+sudo journalctl -u mind-palace-deploy -n 30 --no-pager
+```
+
+*(Note: if your GHCR packages are private, run `docker login ghcr.io` once as root on the VPS, or make both packages public in GitHub → Packages settings so pulls work without a token.)*
+
 ## Workflow & Branch Protection
 `main` is protected:
 - **No direct pushes** to `main` (all changes go through a pull request).

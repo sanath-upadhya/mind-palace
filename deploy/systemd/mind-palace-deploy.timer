@@ -1,0 +1,12 @@
+[Unit]
+Description=Check for a new Mind Palace release every 5 minutes
+
+[Timer]
+OnBootSec=5min
+OnUnitActiveSec=5min
+RandomizedDelaySec=60
+Persistent=true
+Unit=mind-palace-deploy.service
+
+[Install]
+WantedBy=timers.target

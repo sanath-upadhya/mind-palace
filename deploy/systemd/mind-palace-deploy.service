@@ -1,0 +1,15 @@
+[Unit]
+Description=Mind Palace release deploy check (pull GHCR latest, restart if changed)
+After=docker.service network-online.target
+Wants=network-online.target docker.service
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/mind-palace
+ExecStart=/bin/bash /opt/mind-palace/deploy/auto-deploy.sh
+TimeoutStartSec=900
+PrivateTmp=true
+ProtectHome=true
+
+[Install]
+WantedBy=multi-user.target
