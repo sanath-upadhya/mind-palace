@@ -12,6 +12,7 @@ import {
   fetchFireCascade,
   fetchHealthStatus,
   fetchNextRecallChallenge,
+  fetchRecallHeatmap,
   fetchRecallStats,
   fetchShortestPath,
   runBatchEnrichment,
@@ -37,6 +38,7 @@ import {
   resolveTopic,
   selectQuickChips,
 } from './lib/cascade';
+import { indexHeatmapByNeuron } from './lib/memoryHeat';
 import type {
   AiConfig,
   BrainSnapshot,
@@ -47,6 +49,7 @@ import type {
   Neuron,
   NextRecallChallenge,
   RecallAnswerResult,
+  RecallHeatmap,
   RecallStats,
   ShortestPath,
   UpdateNeuronPayload,
@@ -103,9 +106,14 @@ export function App() {
   const [isPathLoading, setIsPathLoading] = useState<boolean>(false);
   const [pathError, setPathError] = useState<string | null>(null);
 
+  // Memory Heat / Decay Overlay state
+  const [memoryHeatEnabled, setMemoryHeatEnabled] = useState<boolean>(false);
+  const [heatmap, setHeatmap] = useState<RecallHeatmap | null>(null);
+
   const fireRequestSeqRef = useRef(0);
   const recallRequestSeqRef = useRef(0);
   const pathRequestSeqRef = useRef(0);
+  const heatmapRequestSeqRef = useRef(0);
   const activeOriginIdRef = useRef<string | null>(null);
 
   const isReadOnly = authEnabled && !isOwnerAuthenticated;
@@ -125,6 +133,8 @@ export function App() {
     }
     return map;
   }, [snapshot]);
+
+  const heatmapByNeuron = useMemo(() => indexHeatmapByNeuron(heatmap), [heatmap]);
 
   const quickChips = useMemo(
     () => selectQuickChips(snapshot?.neurons ?? []),
@@ -329,6 +339,29 @@ export function App() {
       void loadRecallChallenge();
     }
   }, [mode, loadRecallChallenge]);
+
+  const loadRecallHeatmap = useCallback(
+    async (overridePublishedOnly?: boolean) => {
+      const seq = heatmapRequestSeqRef.current + 1;
+      heatmapRequestSeqRef.current = seq;
+      const queryPublishedOnly = overridePublishedOnly ?? effectivePublishedOnly;
+      try {
+        const data = await fetchRecallHeatmap({ publishedOnly: queryPublishedOnly });
+        if (seq === heatmapRequestSeqRef.current) {
+          setHeatmap(data);
+        }
+      } catch {
+        // Keep the last loaded heatmap (or null) on transient errors.
+      }
+    },
+    [effectivePublishedOnly],
+  );
+
+  useEffect(() => {
+    if (memoryHeatEnabled) {
+      void loadRecallHeatmap();
+    }
+  }, [memoryHeatEnabled, loadRecallHeatmap]);
 
   useEffect(() => {
     if (mode !== 'connect') {
@@ -558,6 +591,9 @@ export function App() {
 
         setRecallResult(answer);
         setRecallStats(answer.stats);
+        if (memoryHeatEnabled) {
+          void loadRecallHeatmap();
+        }
 
         if (answer.correct) {
           const resolvedCascade =
@@ -590,6 +626,8 @@ export function App() {
     [
       effectivePublishedOnly,
       isRecallSubmitting,
+      loadRecallHeatmap,
+      memoryHeatEnabled,
       recallChallenge,
       recallResult,
       snapshot,
@@ -741,12 +779,15 @@ export function App() {
         void fetchRecallStats({ publishedOnly: effectivePublishedOnly })
           .then((freshStats) => setRecallStats(freshStats))
           .catch(() => undefined);
+        if (memoryHeatEnabled) {
+          void loadRecallHeatmap();
+        }
       } catch (err) {
         handleUnauthorizedMutation(err);
         throw err;
       }
     },
-    [effectivePublishedOnly, handleUnauthorizedMutation],
+    [effectivePublishedOnly, handleUnauthorizedMutation, loadRecallHeatmap, memoryHeatEnabled],
   );
 
   const pendingCount = useMemo(
@@ -901,36 +942,53 @@ export function App() {
 
           {loadState === 'ready' && snapshot && hasNeurons && (() => {
             const viewToggle = (
-              <div
-                role="group"
-                aria-label="Brain view dimension"
-                data-testid="brain-view-toggle"
-                className="inline-flex items-center rounded-lg border border-[var(--border)] bg-[var(--background)] p-0.5 text-[11px] font-medium shrink-0"
-              >
+              <div className="inline-flex items-center gap-2 shrink-0">
                 <button
                   type="button"
-                  aria-pressed={viewDimension === '2d'}
-                  onClick={() => setViewDimension('2d')}
-                  className={`px-2 py-0.5 rounded-md transition-colors cursor-pointer ${
-                    viewDimension === '2d'
-                      ? 'bg-[var(--primary)] text-[var(--primary-foreground)]'
-                      : 'text-[var(--muted-foreground)] hover:text-[var(--foreground)]'
+                  data-testid="memory-heat-toggle"
+                  aria-pressed={memoryHeatEnabled}
+                  onClick={() => setMemoryHeatEnabled((prev) => !prev)}
+                  className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-0.5 text-[11px] font-medium transition-colors cursor-pointer ${
+                    memoryHeatEnabled
+                      ? 'border-teal-500/60 bg-teal-500/15 text-teal-700 dark:text-teal-300'
+                      : 'border-[var(--border)] bg-[var(--background)] text-[var(--muted-foreground)] hover:text-[var(--foreground)] hover:border-[var(--primary)]/50'
                   }`}
                 >
-                  2D
+                  <span aria-hidden="true">◉</span>
+                  <span>Memory Heat</span>
                 </button>
-                <button
-                  type="button"
-                  aria-pressed={viewDimension === '3d'}
-                  onClick={() => setViewDimension('3d')}
-                  className={`px-2 py-0.5 rounded-md transition-colors cursor-pointer ${
-                    viewDimension === '3d'
-                      ? 'bg-[var(--primary)] text-[var(--primary-foreground)]'
-                      : 'text-[var(--muted-foreground)] hover:text-[var(--foreground)]'
-                  }`}
+
+                <div
+                  role="group"
+                  aria-label="Brain view dimension"
+                  data-testid="brain-view-toggle"
+                  className="inline-flex items-center rounded-lg border border-[var(--border)] bg-[var(--background)] p-0.5 text-[11px] font-medium shrink-0"
                 >
-                  3D
-                </button>
+                  <button
+                    type="button"
+                    aria-pressed={viewDimension === '2d'}
+                    onClick={() => setViewDimension('2d')}
+                    className={`px-2 py-0.5 rounded-md transition-colors cursor-pointer ${
+                      viewDimension === '2d'
+                        ? 'bg-[var(--primary)] text-[var(--primary-foreground)]'
+                        : 'text-[var(--muted-foreground)] hover:text-[var(--foreground)]'
+                    }`}
+                  >
+                    2D
+                  </button>
+                  <button
+                    type="button"
+                    aria-pressed={viewDimension === '3d'}
+                    onClick={() => setViewDimension('3d')}
+                    className={`px-2 py-0.5 rounded-md transition-colors cursor-pointer ${
+                      viewDimension === '3d'
+                        ? 'bg-[var(--primary)] text-[var(--primary-foreground)]'
+                        : 'text-[var(--muted-foreground)] hover:text-[var(--foreground)]'
+                    }`}
+                  >
+                    3D
+                  </button>
+                </div>
               </div>
             );
 
@@ -959,6 +1017,9 @@ export function App() {
                   isLightTheme={isLightTheme}
                   onSelectNeuron={handleSelectNeuron}
                   headerControls={viewToggle}
+                  memoryHeatEnabled={memoryHeatEnabled}
+                  heatmap={heatmap}
+                  onStartRecall={() => handleChangeMode('recall')}
                   onSwitchTo2D={() => setViewDimension('2d')}
                 />
               </Suspense>
@@ -977,6 +1038,9 @@ export function App() {
                 isLightTheme={isLightTheme}
                 onSelectNeuron={handleSelectNeuron}
                 headerControls={viewToggle}
+                memoryHeatEnabled={memoryHeatEnabled}
+                heatmap={heatmap}
+                onStartRecall={() => handleChangeMode('recall')}
               />
             );
           })()}
@@ -1047,6 +1111,10 @@ export function App() {
             onCreateSynapse={isReadOnly ? undefined : handleCreateSynapse}
             onDeleteSynapse={isReadOnly ? undefined : handleDeleteSynapse}
             onCreateRecallPrompt={isReadOnly ? undefined : handleCreateRecallPrompt}
+            memoryHeatEnabled={memoryHeatEnabled}
+            originHeat={
+              cascade ? (heatmapByNeuron.get(cascade.origin.id) ?? null) : null
+            }
           />
         )}
       </main>

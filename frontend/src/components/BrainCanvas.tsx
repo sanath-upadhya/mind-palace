@@ -13,15 +13,24 @@ import {
   indexCascade,
   indexShortestPath,
 } from '../lib/cascade';
+import {
+  getHeatColor,
+  indexHeatmapByNeuron,
+} from '../lib/memoryHeat';
 import { BRAIN_LOBES, BRAIN_LOBE_ORDER } from '../types/brain';
 import type {
   BrainLobe,
   FireCascade,
   Neuron,
+  RecallHeatmap,
   ShortestPath,
   Synapse,
   WorkspaceMode,
 } from '../types/brain';
+import {
+  MemoryHeatLegendBar,
+  NeuronHeatTooltipDetails,
+} from './MemoryHeatOverlay';
 
 export interface BrainCanvasProps {
   neurons: readonly Neuron[];
@@ -37,6 +46,9 @@ export interface BrainCanvasProps {
   isLightTheme: boolean;
   onSelectNeuron: (neuron: Neuron) => void;
   headerControls?: ReactNode;
+  memoryHeatEnabled?: boolean;
+  heatmap?: RecallHeatmap | null;
+  onStartRecall?: (lobe?: BrainLobe) => void;
 }
 
 interface TooltipPosition {
@@ -83,6 +95,9 @@ export function BrainCanvas({
   isLightTheme,
   onSelectNeuron,
   headerControls,
+  memoryHeatEnabled = false,
+  heatmap = null,
+  onStartRecall,
 }: BrainCanvasProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const waveStartRef = useRef<number>(
@@ -122,6 +137,8 @@ export function BrainCanvas({
     }
     return map;
   }, [neurons]);
+
+  const heatmapByNeuron = useMemo(() => indexHeatmapByNeuron(heatmap), [heatmap]);
 
   const { nodeMap, edgeMap } = useMemo(() => indexCascade(cascade), [cascade]);
   const {
@@ -418,6 +435,11 @@ export function BrainCanvas({
         const isLit = Boolean(hopInfo && elapsedMs >= hopInfo.arrivalMs);
         const isOrigin = neuron.id === originId;
         const isHovered = neuron.id === hoveredId;
+        const heatInfo = memoryHeatEnabled ? heatmapByNeuron.get(neuron.id) : undefined;
+        const heatStatus = heatInfo?.status ?? 'UNTRACKED';
+        const heatCol = memoryHeatEnabled
+          ? getHeatColor(heatStatus, isLightTheme)
+          : lobeCol;
 
         let radius = 6.5;
         if (isConnectMode) {
@@ -432,9 +454,56 @@ export function BrainCanvas({
           radius = 8.5;
         } else if (isLit && hopInfo?.hop === 2) {
           radius = 7.2;
+        } else if (memoryHeatEnabled && heatStatus === 'STRONG') {
+          radius = 7.5;
+        } else if (memoryHeatEnabled && heatStatus === 'UNTRACKED') {
+          radius = 5.5;
         }
         if (isHovered) {
           radius += 2;
+        }
+
+        // Memory Heat ambient glow halo (bright for STRONG, softer amber for FADING)
+        if (memoryHeatEnabled && heatStatus !== 'UNTRACKED') {
+          const haloRadius =
+            heatStatus === 'STRONG' ? radius * 2.6 : heatStatus === 'DUE' ? radius * 2.2 : radius * 2.0;
+          const haloAlpha =
+            heatStatus === 'STRONG'
+              ? 0.28 + (heatInfo?.heat ?? 0.8) * 0.22
+              : heatStatus === 'FADING'
+                ? 0.2
+                : 0.22;
+          const haloGrad = ctx.createRadialGradient(
+            neuron.x,
+            y,
+            radius * 0.4,
+            neuron.x,
+            y,
+            haloRadius,
+          );
+          haloGrad.addColorStop(0, hexToRgba(heatCol, haloAlpha));
+          haloGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+          ctx.fillStyle = haloGrad;
+          ctx.beginPath();
+          ctx.arc(neuron.x, y, haloRadius, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        // Soft pulsing/outlined ring for DUE neurons when Memory Heat is on
+        if (memoryHeatEnabled && heatStatus === 'DUE') {
+          const pulse = reduceMotion
+            ? 0.5
+            : 0.5 + 0.5 * Math.sin((timestamp / 550) + (neuron.x * 0.03));
+          ctx.save();
+          ctx.beginPath();
+          if (typeof ctx.setLineDash === 'function') {
+            ctx.setLineDash([4, 3]);
+          }
+          ctx.arc(neuron.x, y, radius + 4.5 + pulse * 3.5, 0, Math.PI * 2);
+          ctx.strokeStyle = hexToRgba(heatCol, 0.55 + pulse * 0.35);
+          ctx.lineWidth = 1.6;
+          ctx.stroke();
+          ctx.restore();
         }
 
         // Expanding ripple on origin, bridge endpoints, or newly arrived neurons
@@ -460,14 +529,14 @@ export function BrainCanvas({
             const ringProgress = (elapsedMs % 2000) / 2000;
             ctx.beginPath();
             ctx.arc(neuron.x, y, radius + ringProgress * 18, 0, Math.PI * 2);
-            ctx.strokeStyle = hexToRgba(lobeCol, (1 - ringProgress) * 0.55);
+            ctx.strokeStyle = hexToRgba(memoryHeatEnabled ? heatCol : lobeCol, (1 - ringProgress) * 0.55);
             ctx.lineWidth = 1.6;
             ctx.stroke();
           } else if (isLit && hopInfo && elapsedMs - hopInfo.arrivalMs < 700) {
             const ringProgress = (elapsedMs - hopInfo.arrivalMs) / 700;
             ctx.beginPath();
             ctx.arc(neuron.x, y, radius + ringProgress * 14, 0, Math.PI * 2);
-            ctx.strokeStyle = hexToRgba(lobeCol, (1 - ringProgress) * 0.65);
+            ctx.strokeStyle = hexToRgba(memoryHeatEnabled ? heatCol : lobeCol, (1 - ringProgress) * 0.65);
             ctx.lineWidth = 1.5;
             ctx.stroke();
           }
@@ -483,11 +552,14 @@ export function BrainCanvas({
             ctx.fillStyle = primaryCol;
             ctx.globalAlpha = 1;
           } else if (pathInfo) {
-            ctx.fillStyle = lobeCol;
+            ctx.fillStyle = memoryHeatEnabled ? heatCol : lobeCol;
             ctx.globalAlpha = 1;
           } else if (isHovered) {
-            ctx.fillStyle = lobeCol;
+            ctx.fillStyle = memoryHeatEnabled ? heatCol : lobeCol;
             ctx.globalAlpha = 0.9;
+          } else if (memoryHeatEnabled) {
+            ctx.fillStyle = heatCol;
+            ctx.globalAlpha = heatStatus === 'UNTRACKED' ? 0.34 : 0.85;
           } else if (isConnectCandidateView) {
             ctx.fillStyle = lobeCol;
             ctx.globalAlpha = 0.62;
@@ -495,6 +567,18 @@ export function BrainCanvas({
             ctx.fillStyle = mutedCol;
             ctx.globalAlpha = 0.22;
           }
+        } else if (memoryHeatEnabled) {
+          ctx.fillStyle = heatCol;
+          ctx.globalAlpha =
+            isOrigin || isHovered
+              ? 1
+              : heatStatus === 'STRONG'
+                ? 0.98
+                : heatStatus === 'DUE'
+                  ? 0.92
+                  : heatStatus === 'FADING'
+                    ? 0.8
+                    : 0.35;
         } else if (isRecallCandidateView) {
           ctx.fillStyle = isHovered ? primaryCol : lobeCol;
           ctx.globalAlpha = isHovered ? 1 : 0.76;
@@ -515,6 +599,10 @@ export function BrainCanvas({
           ctx.strokeStyle = fgCol;
           ctx.lineWidth = 2;
           ctx.stroke();
+        } else if (memoryHeatEnabled && heatStatus === 'DUE') {
+          ctx.strokeStyle = heatCol;
+          ctx.lineWidth = 1.6;
+          ctx.stroke();
         }
 
         // Label
@@ -528,21 +616,26 @@ export function BrainCanvas({
           isOrigin ||
           isLit ||
           isBridgeLabel ||
-          isHovered
+          isHovered ||
+          (memoryHeatEnabled && heatStatus !== 'UNTRACKED')
             ? fgCol
             : mutedCol;
         ctx.globalAlpha =
           isBridgeLabel || isOrigin || isHovered || isRecallCandidateView
             ? 1
-            : isLit
-              ? hopInfo?.hop === 2
-                ? 0.86
-                : 1
-              : isConnectCandidateView
-                ? 0.72
-                : hasConnectedBridge
-                  ? 0.28
-                  : 0.45;
+            : memoryHeatEnabled
+              ? heatStatus === 'UNTRACKED'
+                ? 0.42
+                : 0.92
+              : isLit
+                ? hopInfo?.hop === 2
+                  ? 0.86
+                  : 1
+                : isConnectCandidateView
+                  ? 0.72
+                  : hasConnectedBridge
+                    ? 0.28
+                    : 0.45;
         const prefix = isFrom && isTo ? 'A/B · ' : isFrom ? 'A · ' : isTo ? 'B · ' : '';
         ctx.fillText(`${prefix}${neuron.label}`, neuron.x, y - radius - 6);
         ctx.globalAlpha = 1;
@@ -556,9 +649,11 @@ export function BrainCanvas({
       connectToId,
       edgeMap,
       hasConnectedBridge,
+      heatmapByNeuron,
       hoveredId,
       isConnectMode,
       isLightTheme,
+      memoryHeatEnabled,
       mode,
       neurons,
       neuronsById,
@@ -676,6 +771,14 @@ export function BrainCanvas({
         </div>
       </div>
 
+      {memoryHeatEnabled && (
+        <MemoryHeatLegendBar
+          heatmap={heatmap}
+          isLightTheme={isLightTheme}
+          onStartRecall={onStartRecall}
+        />
+      )}
+
       {/* Interactive Anatomical Canvas Stage */}
       <div className="relative w-full flex-1 min-h-[380px]">
         <canvas
@@ -742,6 +845,9 @@ export function BrainCanvas({
             <p className="text-[var(--muted-foreground)] leading-snug">
               {tooltip.neuron.summary}
             </p>
+            {memoryHeatEnabled && heatmapByNeuron.get(tooltip.neuron.id) && (
+              <NeuronHeatTooltipDetails heat={heatmapByNeuron.get(tooltip.neuron.id)!} />
+            )}
           </div>
         )}
       </div>

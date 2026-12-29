@@ -191,4 +191,88 @@ class RecallControllerTest extends AbstractPostgresIntegrationTest {
         mockMvc.perform(delete("/api/recall/prompts/" + promptId))
                 .andExpect(status().isNotFound());
     }
+
+    @Test
+    void heatmapReturnsPerNeuronHealthLobeSummariesAndRespectsPublishedOnly() throws Exception {
+        // Answer recall-1 (raft) 3 times so it becomes STRONG (mastery 0.90, streak 3, not due).
+        String raftBody = """
+                {
+                  "promptId": "recall-1",
+                  "neuronId": "raft"
+                }
+                """;
+        for (int i = 0; i < 3; i++) {
+            mockMvc.perform(post("/api/recall/answer")
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(raftBody))
+                    .andExpect(status().isOk());
+        }
+
+        // Create a private neuron with a recall prompt.
+        MvcResult privateNeuronRes = mockMvc.perform(post("/api/neurons")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "label": "secret-heat-note",
+                                  "title": "Secret Heat Note",
+                                  "summary": "Private concept for heatmap filtering test",
+                                  "lobe": "FRONTAL",
+                                  "published": false
+                                }
+                                """))
+                .andExpect(status().isCreated())
+                .andReturn();
+        String privateNeuronId = objectMapper.readTree(privateNeuronRes.getResponse().getContentAsString())
+                .get("id").asText();
+
+        mockMvc.perform(post("/api/recall/prompts")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "prompt": "Secret recall prompt?",
+                                  "answerNeuronId": "%s",
+                                  "hint": "Private hint"
+                                }
+                                """.formatted(privateNeuronId)))
+                .andExpect(status().isCreated());
+
+        // Full view includes the private neuron.
+        MvcResult allRes = mockMvc.perform(get("/api/recall/heatmap"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.generatedAt").isNotEmpty())
+                .andExpect(jsonPath("$.neurons").isArray())
+                .andExpect(jsonPath("$.lobes.length()").value(5))
+                .andReturn();
+        JsonNode allJson = objectMapper.readTree(allRes.getResponse().getContentAsString());
+
+        boolean sawPrivateInAll = false;
+        JsonNode raftEntry = null;
+        for (JsonNode entry : allJson.get("neurons")) {
+            String id = entry.get("neuronId").asText();
+            if (id.equals(privateNeuronId)) {
+                sawPrivateInAll = true;
+            }
+            if (id.equals("raft")) {
+                raftEntry = entry;
+            }
+        }
+        org.assertj.core.api.Assertions.assertThat(sawPrivateInAll).isTrue();
+        org.assertj.core.api.Assertions.assertThat(raftEntry).isNotNull();
+        org.assertj.core.api.Assertions.assertThat(raftEntry.get("status").asText()).isEqualTo("STRONG");
+        org.assertj.core.api.Assertions.assertThat(raftEntry.get("heat").asDouble()).isGreaterThanOrEqualTo(0.70);
+        org.assertj.core.api.Assertions.assertThat(raftEntry.get("promptCount").asInt()).isEqualTo(1);
+        org.assertj.core.api.Assertions.assertThat(raftEntry.get("dueCount").asInt()).isZero();
+        org.assertj.core.api.Assertions.assertThat(raftEntry.get("bestStreak").asInt()).isEqualTo(3);
+
+        // publishedOnly=true must NOT leak the private neuron ID anywhere in neurons.
+        MvcResult pubRes = mockMvc.perform(get("/api/recall/heatmap").param("publishedOnly", "true"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.lobes.length()").value(5))
+                .andReturn();
+        JsonNode pubJson = objectMapper.readTree(pubRes.getResponse().getContentAsString());
+        for (JsonNode entry : pubJson.get("neurons")) {
+            org.assertj.core.api.Assertions.assertThat(entry.get("neuronId").asText())
+                    .isNotEqualTo(privateNeuronId);
+        }
+    }
 }
