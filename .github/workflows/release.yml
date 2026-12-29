@@ -1,0 +1,120 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*.*.*"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  test-backend:
+    name: Backend tests & build
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      # Only release commits that are on main (passed PR review & CI).
+      - name: Verify tag is on main
+        run: |
+          git fetch origin main
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/main
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+
+      - name: Build and test
+        working-directory: backend
+        run: mvn -B -ntp verify
+
+      - name: Verify no backend tests were skipped
+        working-directory: backend
+        run: |
+          shopt -s globstar nullglob
+          reports=(**/target/surefire-reports/TEST-*.xml)
+          if [ ${#reports[@]} -eq 0 ]; then
+            echo "::error::No Maven surefire test reports found."
+            exit 1
+          fi
+          skipped=$(grep -h '<testsuite ' "${reports[@]}" | grep -o 'skipped="[0-9]*"' | grep -o '[0-9]*' | awk '{s+=$1} END {print s+0}')
+          echo "Skipped backend tests: ${skipped}"
+          if [ "${skipped}" != "0" ]; then
+            echo "::error::${skipped} backend test(s) were skipped."
+            exit 1
+          fi
+
+  test-frontend:
+    name: Frontend tests & build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Set up Node 22
+        uses: actions/setup-node@v5
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install, lint, typecheck, test & build
+        working-directory: frontend
+        run: |
+          npm ci
+          npm run lint --if-present
+          npm run typecheck --if-present
+          npm test --if-present
+          npm run build --if-present
+
+  build-and-push:
+    name: Build & push GHCR images
+    needs: [test-backend, test-frontend]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push backend image
+        uses: docker/build-push-action@v6
+        with:
+          context: ./backend
+          push: true
+          tags: |
+            ghcr.io/sanath-upadhya/mind-palace-backend:${{ github.ref_name }}
+            ghcr.io/sanath-upadhya/mind-palace-backend:latest
+          cache-from: type=gha,scope=mind-palace-backend
+          cache-to: type=gha,mode=max,scope=mind-palace-backend
+
+      - name: Build and push web image
+        uses: docker/build-push-action@v6
+        with:
+          context: ./frontend
+          push: true
+          tags: |
+            ghcr.io/sanath-upadhya/mind-palace-web:${{ github.ref_name }}
+            ghcr.io/sanath-upadhya/mind-palace-web:latest
+          cache-from: type=gha,scope=mind-palace-web
+          cache-to: type=gha,mode=max,scope=mind-palace-web
