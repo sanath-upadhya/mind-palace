@@ -7,6 +7,7 @@ import com.sanathupadhya.mindpalace.domain.BrainLobe;
 import com.sanathupadhya.mindpalace.domain.EnrichmentStatus;
 import com.sanathupadhya.mindpalace.domain.FireCascade;
 import com.sanathupadhya.mindpalace.domain.Neuron;
+import com.sanathupadhya.mindpalace.domain.ShortestPath;
 import com.sanathupadhya.mindpalace.domain.Synapse;
 import com.sanathupadhya.mindpalace.repository.NeuronRepository;
 import com.sanathupadhya.mindpalace.repository.SynapseRepository;
@@ -82,6 +83,21 @@ public class BrainService {
         List<Neuron> pool = neuronRepository.findAll(publishedOnly);
         return CascadeEngine.resolveTopic(query, pool)
                 .map(origin -> CascadeEngine.fire(origin, pool, synapseRepository.findAll(publishedOnly)));
+    }
+
+    public Optional<ShortestPath> findShortestPath(String fromQuery, String toQuery, boolean publishedOnly) {
+        List<Neuron> pool = neuronRepository.findAll(publishedOnly);
+        Optional<Neuron> fromOpt = CascadeEngine.resolveTopic(fromQuery, pool);
+        Optional<Neuron> toOpt = CascadeEngine.resolveTopic(toQuery, pool);
+        if (fromOpt.isEmpty() || toOpt.isEmpty()) {
+            return Optional.empty();
+        }
+        return Optional.of(CascadeEngine.shortestPath(
+                fromOpt.get(),
+                toOpt.get(),
+                pool,
+                synapseRepository.findAll(publishedOnly)
+        ));
     }
 
     public Neuron addNeuron(

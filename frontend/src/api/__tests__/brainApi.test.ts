@@ -15,6 +15,7 @@ import {
   fetchHealthStatus,
   fetchNextRecallChallenge,
   fetchRecallStats,
+  fetchShortestPath,
   getOwnerToken,
   runBatchEnrichment,
   setOwnerToken,
@@ -75,6 +76,44 @@ describe('brainApi client', () => {
     // Blank query avoids hitting the network altogether
     const blank = await fetchFireCascade('   ');
     expect(blank).toBeNull();
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('fetches shortest path from /api/brain/path and handles 404 or blank params cleanly', async () => {
+    const pathPayload = {
+      from: TEST_NEURONS[0],
+      to: TEST_NEURONS[1],
+      connected: true,
+      neurons: [TEST_NEURONS[0], TEST_NEURONS[1]],
+      edges: [TEST_SYNAPSES[0]],
+      totalHops: 1,
+      cumulativeStrength: 0.96,
+    };
+
+    const fetchMock = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify(pathPayload), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+      )
+      .mockResolvedValueOnce(new Response('', { status: 404 }));
+
+    const hit = await fetchShortestPath('poker', 'ev', { publishedOnly: true });
+    expect(hit?.connected).toBe(true);
+    expect(hit?.totalHops).toBe(1);
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      1,
+      '/api/brain/path?from=poker&to=ev&publishedOnly=true',
+      expect.any(Object),
+    );
+
+    const miss = await fetchShortestPath('poker', 'unknown');
+    expect(miss).toBeNull();
+
+    expect(await fetchShortestPath('', 'ev')).toBeNull();
+    expect(await fetchShortestPath('poker', '   ')).toBeNull();
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 

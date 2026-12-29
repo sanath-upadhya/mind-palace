@@ -13,6 +13,7 @@ import {
   fetchHealthStatus,
   fetchNextRecallChallenge,
   fetchRecallStats,
+  fetchShortestPath,
   runBatchEnrichment,
   setOwnerToken,
   submitRecallAnswer,
@@ -23,13 +24,19 @@ import { BrainCanvas } from './components/BrainCanvas';
 
 const Brain3DCanvas = lazy(() => import('./components/Brain3DCanvas'));
 import { BrainEmptyErrorState } from './components/BrainEmptyErrorState';
+import { ConnectBridgePanel } from './components/ConnectBridgePanel';
 import { HeaderBar } from './components/HeaderBar';
 import { NeuronModal } from './components/NeuronModal';
 import { OwnerAuthModal } from './components/OwnerAuthModal';
 import { RecallChallengePanel } from './components/RecallChallengePanel';
 import { SynapticTraceInspector } from './components/SynapticTraceInspector';
 import { TopicPromptBar } from './components/TopicPromptBar';
-import { computeCascade, resolveTopic, selectQuickChips } from './lib/cascade';
+import {
+  computeCascade,
+  computeShortestPath,
+  resolveTopic,
+  selectQuickChips,
+} from './lib/cascade';
 import type {
   AiConfig,
   BrainSnapshot,
@@ -41,6 +48,7 @@ import type {
   NextRecallChallenge,
   RecallAnswerResult,
   RecallStats,
+  ShortestPath,
   UpdateNeuronPayload,
   WorkspaceMode,
 } from './types/brain';
@@ -88,8 +96,16 @@ export function App() {
   const [isRecallSubmitting, setIsRecallSubmitting] = useState<boolean>(false);
   const [recallError, setRecallError] = useState<string | null>(null);
 
+  // Shortest-Path Connect Mode state
+  const [connectFromId, setConnectFromId] = useState<string | null>(null);
+  const [connectToId, setConnectToId] = useState<string | null>(null);
+  const [shortestPath, setShortestPath] = useState<ShortestPath | null>(null);
+  const [isPathLoading, setIsPathLoading] = useState<boolean>(false);
+  const [pathError, setPathError] = useState<string | null>(null);
+
   const fireRequestSeqRef = useRef(0);
   const recallRequestSeqRef = useRef(0);
+  const pathRequestSeqRef = useRef(0);
   const activeOriginIdRef = useRef<string | null>(null);
 
   const isReadOnly = authEnabled && !isOwnerAuthenticated;
@@ -314,6 +330,84 @@ export function App() {
     }
   }, [mode, loadRecallChallenge]);
 
+  useEffect(() => {
+    if (mode !== 'connect') {
+      return;
+    }
+    if (!connectFromId || !connectToId || !snapshot) {
+      setShortestPath(null);
+      setIsPathLoading(false);
+      setPathError(null);
+      return;
+    }
+
+    const fromNeuron = neuronsById.get(connectFromId);
+    const toNeuron = neuronsById.get(connectToId);
+    if (!fromNeuron || !toNeuron) {
+      setShortestPath(null);
+      setIsPathLoading(false);
+      setPathError('One of the selected topics is not available in this view.');
+      return;
+    }
+
+    const seq = pathRequestSeqRef.current + 1;
+    pathRequestSeqRef.current = seq;
+    setIsPathLoading(true);
+    setPathError(null);
+
+    const controller = new AbortController();
+    void fetchShortestPath(connectFromId, connectToId, {
+      publishedOnly: effectivePublishedOnly,
+      signal: controller.signal,
+    })
+      .then((apiPath) => {
+        if (seq !== pathRequestSeqRef.current) {
+          return;
+        }
+        if (!apiPath) {
+          setShortestPath(null);
+          setPathError('Could not find one or both topics in this view.');
+          setStatusReadout('Connect Mode: topic not found');
+          return;
+        }
+        setShortestPath(apiPath);
+        setWaveNonce((prev) => prev + 1);
+        setStatusReadout(
+          apiPath.connected
+            ? `Bridge: ${apiPath.from.label} → ${apiPath.to.label} (${apiPath.totalHops} ${apiPath.totalHops === 1 ? 'hop' : 'hops'})`
+            : `No bridge between ${apiPath.from.label} and ${apiPath.to.label}`,
+        );
+      })
+      .catch((err) => {
+        if (err instanceof DOMException && err.name === 'AbortError') {
+          return;
+        }
+        if (seq !== pathRequestSeqRef.current) {
+          return;
+        }
+        const fallback = computeShortestPath(
+          fromNeuron,
+          toNeuron,
+          snapshot.neurons,
+          snapshot.synapses,
+        );
+        setShortestPath(fallback);
+        setWaveNonce((prev) => prev + 1);
+        setStatusReadout(
+          fallback.connected
+            ? `Bridge: ${fallback.from.label} → ${fallback.to.label} (${fallback.totalHops} ${fallback.totalHops === 1 ? 'hop' : 'hops'}, cached graph)`
+            : `No bridge between ${fallback.from.label} and ${fallback.to.label}`,
+        );
+      })
+      .finally(() => {
+        if (seq === pathRequestSeqRef.current) {
+          setIsPathLoading(false);
+        }
+      });
+
+    return () => controller.abort();
+  }, [connectFromId, connectToId, effectivePublishedOnly, mode, neuronsById, snapshot]);
+
   const handleUnauthorizedMutation = useCallback(
     (err: unknown) => {
       if (err instanceof BrainApiError && err.status === 401) {
@@ -368,9 +462,19 @@ export function App() {
         if (cascade) {
           setStatusReadout(`Firing: ${cascade.origin.label}`);
         }
+      } else if (nextMode === 'connect') {
+        setRecallResult(null);
+        setRecallCascade(null);
+        setStatusReadout(
+          connectFromId && connectToId && shortestPath
+            ? shortestPath.connected
+              ? `Bridge: ${shortestPath.from.label} → ${shortestPath.to.label} (${shortestPath.totalHops} ${shortestPath.totalHops === 1 ? 'hop' : 'hops'})`
+              : `No bridge between ${shortestPath.from.label} and ${shortestPath.to.label}`
+            : 'Connect Mode: select From (A) and To (B)',
+        );
       }
     },
-    [cascade, mode],
+    [cascade, connectFromId, connectToId, mode, shortestPath],
   );
 
   const handleFireTopic = useCallback(
@@ -498,10 +602,33 @@ export function App() {
         void handleSubmitRecallGuess(neuron);
         return;
       }
+      if (mode === 'connect') {
+        if (!connectFromId) {
+          setConnectFromId(neuron.id);
+          setStatusReadout(`From (A): ${neuron.label} — now pick To (B)`);
+        } else {
+          setConnectToId(neuron.id);
+          setStatusReadout(`Tracing bridge to ${neuron.label}…`);
+        }
+        return;
+      }
       void handleFireTopic(neuron.id);
     },
-    [handleFireTopic, handleSubmitRecallGuess, mode],
+    [connectFromId, handleFireTopic, handleSubmitRecallGuess, mode],
   );
+
+  const handleSwapBridge = useCallback(() => {
+    setConnectFromId(connectToId);
+    setConnectToId(connectFromId);
+  }, [connectFromId, connectToId]);
+
+  const handleResetBridge = useCallback(() => {
+    setConnectFromId(null);
+    setConnectToId(null);
+    setShortestPath(null);
+    setPathError(null);
+    setStatusReadout('Connect Mode: select From (A) and To (B)');
+  }, []);
 
   const handleSelectNeuronId = useCallback(
     (neuronId: string) => {
@@ -512,11 +639,17 @@ export function App() {
 
   const handleReplayWave = useCallback(() => {
     setWaveNonce((prev) => prev + 1);
+    if (mode === 'connect' && shortestPath?.connected) {
+      setStatusReadout(
+        `Bridge: ${shortestPath.from.label} → ${shortestPath.to.label} (${shortestPath.totalHops} ${shortestPath.totalHops === 1 ? 'hop' : 'hops'})`,
+      );
+      return;
+    }
     const activeWave = mode === 'recall' ? recallCascade : cascade;
     if (activeWave) {
       setStatusReadout(`Firing: ${activeWave.origin.label}`);
     }
-  }, [cascade, mode, recallCascade]);
+  }, [cascade, mode, recallCascade, shortestPath]);
 
   const handleCreateNeuron = useCallback(
     async (payload: CreateNeuronPayload) => {
@@ -816,6 +949,9 @@ export function App() {
                   neurons={snapshot.neurons}
                   synapses={snapshot.synapses}
                   cascade={displayedCascade}
+                  shortestPath={mode === 'connect' ? shortestPath : null}
+                  connectFromId={mode === 'connect' ? connectFromId : null}
+                  connectToId={mode === 'connect' ? connectToId : null}
                   mode={mode}
                   statusReadout={statusReadout}
                   waveNonce={waveNonce}
@@ -831,6 +967,9 @@ export function App() {
                 neurons={snapshot.neurons}
                 synapses={snapshot.synapses}
                 cascade={displayedCascade}
+                shortestPath={mode === 'connect' ? shortestPath : null}
+                connectFromId={mode === 'connect' ? connectFromId : null}
+                connectToId={mode === 'connect' ? connectToId : null}
                 mode={mode}
                 statusReadout={statusReadout}
                 waveNonce={waveNonce}
@@ -865,6 +1004,30 @@ export function App() {
               void loadRecallChallenge();
             }}
             onInspectCascade={() => handleChangeMode('trigger')}
+          />
+        ) : mode === 'connect' ? (
+          <ConnectBridgePanel
+            neurons={snapshot?.neurons ?? []}
+            fromId={connectFromId}
+            toId={connectToId}
+            shortestPath={shortestPath}
+            isLoading={isPathLoading}
+            errorMessage={pathError}
+            onChangeFrom={(id) => {
+              setConnectFromId(id);
+              if (!id) {
+                setShortestPath(null);
+              }
+            }}
+            onChangeTo={(id) => {
+              setConnectToId(id);
+              if (!id) {
+                setShortestPath(null);
+              }
+            }}
+            onSwap={handleSwapBridge}
+            onReset={handleResetBridge}
+            onInspectNeuron={handleSelectNeuronId}
           />
         ) : (
           <SynapticTraceInspector

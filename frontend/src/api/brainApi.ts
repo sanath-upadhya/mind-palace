@@ -13,6 +13,7 @@ import type {
   RecallAnswerResult,
   RecallPrompt,
   RecallStats,
+  ShortestPath,
   SubmitRecallAnswerPayload,
   Synapse,
   UpdateNeuronPayload,
@@ -248,6 +249,29 @@ export async function fetchFireCascade(
     publishedOnly: String(publishedOnly),
   });
   return requestJson<FireCascade>(`/api/brain/fire?${params.toString()}`, {
+    baseUrl: options?.baseUrl,
+    signal: options?.signal,
+    allow404: true,
+  });
+}
+
+export async function fetchShortestPath(
+  from: string,
+  to: string,
+  options?: ApiRequestOptions,
+): Promise<ShortestPath | null> {
+  const cleanFrom = from.trim();
+  const cleanTo = to.trim();
+  if (!cleanFrom || !cleanTo) {
+    return null;
+  }
+  const publishedOnly = options?.publishedOnly ?? false;
+  const params = new URLSearchParams({
+    from: cleanFrom,
+    to: cleanTo,
+    publishedOnly: String(publishedOnly),
+  });
+  return requestJson<ShortestPath>(`/api/brain/path?${params.toString()}`, {
     baseUrl: options?.baseUrl,
     signal: options?.signal,
     allow404: true,

@@ -3,13 +3,16 @@ import {
   BRAIN_VIEWBOX_HEIGHT,
   BRAIN_VIEWBOX_WIDTH,
   BRAIN_Y_OFFSET,
+  PATH_STEP_MS,
   canonicalSynapseKey,
   computeCascade,
+  computeShortestPath,
   formatStrengthPercent,
   getQuadraticPoint,
   hexToRgba,
   hitTestNeuron,
   indexCascade,
+  indexShortestPath,
   resolveTopic,
   selectQuickChips,
 } from '../cascade';
@@ -118,5 +121,85 @@ describe('cascade & topic matching helpers', () => {
     const hit = hitTestNeuron(195, 215 + BRAIN_Y_OFFSET, rect, TEST_NEURONS);
     expect(hit?.id).toBe('poker');
     expect(hitTestNeuron(20, 20, rect, TEST_NEURONS)).toBeNull();
+  });
+
+  it('computes shortest weighted bridges and indexes sequential pulse timings', () => {
+    const poker = TEST_NEURONS.find((n) => n.id === 'poker')!;
+    const ev = TEST_NEURONS.find((n) => n.id === 'ev')!;
+    const cricket = TEST_NEURONS.find((n) => n.id === 'cricket')!;
+
+    // Direct 1-hop link (undirected in both directions)
+    const direct = computeShortestPath(ev, poker, TEST_NEURONS, TEST_SYNAPSES);
+    expect(direct.connected).toBe(true);
+    expect(direct.totalHops).toBe(1);
+    expect(direct.neurons.map((n) => n.id)).toEqual(['ev', 'poker']);
+    expect(direct.cumulativeStrength).toBeCloseTo(0.96, 6);
+
+    // Multi-hop bridge: poker -> ev -> cricket
+    const multiHop = computeShortestPath(poker, cricket, TEST_NEURONS, TEST_SYNAPSES);
+    expect(multiHop.connected).toBe(true);
+    expect(multiHop.totalHops).toBe(2);
+    expect(multiHop.neurons.map((n) => n.id)).toEqual(['poker', 'ev', 'cricket']);
+    expect(multiHop.edges).toHaveLength(2);
+    expect(multiHop.cumulativeStrength).toBeCloseTo(0.96 * 0.91, 6);
+
+    const indexed = indexShortestPath(multiHop);
+    expect(indexed.nodeMap.get('poker')?.arrivalMs).toBe(0);
+    expect(indexed.nodeMap.get('ev')?.arrivalMs).toBe(PATH_STEP_MS);
+    expect(indexed.nodeMap.get('cricket')?.arrivalMs).toBe(PATH_STEP_MS * 2);
+    const leg1 = indexed.edgeMap.get(canonicalSynapseKey('poker', 'ev'));
+    expect(leg1?.fromId).toBe('poker');
+    expect(leg1?.toId).toBe('ev');
+    expect(leg1?.startMs).toBe(0);
+    expect(leg1?.arrivalMs).toBe(PATH_STEP_MS);
+
+    // Same-node trivial path
+    const self = computeShortestPath(poker, poker, TEST_NEURONS, TEST_SYNAPSES);
+    expect(self.connected).toBe(true);
+    expect(self.totalHops).toBe(0);
+    expect(self.cumulativeStrength).toBe(1);
+    expect(self.neurons.map((n) => n.id)).toEqual(['poker']);
+    expect(self.edges).toHaveLength(0);
+
+    // Disconnected graph
+    const isolated = { ...poker, id: 'island', label: 'Island' };
+    const disconnected = computeShortestPath(
+      poker,
+      isolated,
+      [...TEST_NEURONS, isolated],
+      TEST_SYNAPSES,
+    );
+    expect(disconnected.connected).toBe(false);
+    expect(disconnected.totalHops).toBe(0);
+    expect(disconnected.cumulativeStrength).toBe(0);
+    expect(disconnected.neurons).toHaveLength(0);
+    expect(disconnected.edges).toHaveLength(0);
+  });
+
+  it('breaks equal-hop ties by highest cumulative strength and prefers fewer hops', () => {
+    const start = { ...TEST_NEURONS[0], id: 's', label: 'S' };
+    const weakMid = { ...TEST_NEURONS[1], id: 'w', label: 'W' };
+    const strongMid = { ...TEST_NEURONS[2], id: 'm', label: 'M' };
+    const end = { ...TEST_NEURONS[3], id: 'e', label: 'E' };
+    const nodes = [start, weakMid, strongMid, end];
+
+    const tieEdges = [
+      { sourceId: 's', targetId: 'w', weight: 0.4, kind: 'Weak', explanation: 'w1' },
+      { sourceId: 'w', targetId: 'e', weight: 0.5, kind: 'Weak', explanation: 'w2' },
+      { sourceId: 's', targetId: 'm', weight: 0.9, kind: 'Strong', explanation: 's1' },
+      { sourceId: 'm', targetId: 'e', weight: 0.8, kind: 'Strong', explanation: 's2' },
+    ];
+    const tieWinner = computeShortestPath(start, end, nodes, tieEdges);
+    expect(tieWinner.neurons.map((n) => n.id)).toEqual(['s', 'm', 'e']);
+    expect(tieWinner.cumulativeStrength).toBeCloseTo(0.72, 6);
+
+    const directWeakEdge = [
+      ...tieEdges,
+      { sourceId: 's', targetId: 'e', weight: 0.3, kind: 'Direct', explanation: 'd' },
+    ];
+    const hopWinner = computeShortestPath(start, end, nodes, directWeakEdge);
+    expect(hopWinner.totalHops).toBe(1);
+    expect(hopWinner.neurons.map((n) => n.id)).toEqual(['s', 'e']);
+    expect(hopWinner.cumulativeStrength).toBeCloseTo(0.3, 6);
   });
 });
