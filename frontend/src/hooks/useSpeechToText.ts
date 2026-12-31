@@ -126,6 +126,7 @@ export function useSpeechToText({
 
     recognition.onerror = (event: SpeechRecognitionErrorEventLike) => {
       if (event.error !== 'aborted') {
+        console.warn('[mind-palace] voice input failed:', event.error);
         setSpeechError(
           event.error === 'not-allowed'
             ? 'Microphone permission was denied.'
@@ -143,7 +144,8 @@ export function useSpeechToText({
     recognitionRef.current = recognition;
     try {
       recognition.start();
-    } catch {
+    } catch (err) {
+      console.warn('[mind-palace] voice input could not start:', err);
       setSpeechError('Unable to start browser voice recognition.');
       setIsListening(false);
       recognitionRef.current = null;

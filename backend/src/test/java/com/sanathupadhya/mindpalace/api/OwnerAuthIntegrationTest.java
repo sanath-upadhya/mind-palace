@@ -1,5 +1,6 @@
 package com.sanathupadhya.mindpalace.api;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.hasItem;
 import static org.hamcrest.Matchers.not;
@@ -14,6 +15,9 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.sanathupadhya.mindpalace.AbstractPostgresIntegrationTest;
+import com.sanathupadhya.mindpalace.auth.OwnerAuthFilter;
+import com.sanathupadhya.mindpalace.observability.LogCapture;
+import com.sanathupadhya.mindpalace.observability.LogEvents;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
@@ -300,5 +304,42 @@ class OwnerAuthIntegrationTest extends AbstractPostgresIntegrationTest {
         mockMvc.perform(delete("/api/neurons/zero-knowledge")
                         .header(HttpHeaders.AUTHORIZATION, OWNER_BEARER))
                 .andExpect(status().isNoContent());
+    }
+
+    @Test
+    void logsBadAndMissingTokensWithoutEverLoggingTheTokenItself() throws Exception {
+        try (LogCapture logs = new LogCapture(OwnerAuthFilter.class)) {
+            mockMvc.perform(get("/api/health").header(HttpHeaders.AUTHORIZATION, WRONG_BEARER))
+                    .andExpect(status().isOk());
+            assertThat(LogCapture.fields(logs.single(LogEvents.AUTH_TOKEN_INVALID)))
+                    .containsEntry("blocked", "false");
+
+            mockMvc.perform(delete("/api/neurons/poker")).andExpect(status().isUnauthorized());
+            assertThat(logs.withEvent(LogEvents.AUTH_TOKEN_MISSING)).hasSize(1);
+
+            mockMvc.perform(get("/api/brain")).andExpect(status().isOk());
+            mockMvc.perform(get("/api/brain").header(HttpHeaders.AUTHORIZATION, OWNER_BEARER))
+                    .andExpect(status().isOk());
+            assertThat(logs.withEvent(LogEvents.AUTH_TOKEN_INVALID)).hasSize(1);
+            assertThat(logs.allText()).doesNotContain("wrong-token");
+        }
+    }
+
+    @Test
+    void acceptsBrowserErrorReportsFromVisitorsButRejectsOversizedOnes() throws Exception {
+        try (LogCapture logs = new LogCapture(ClientErrorController.class)) {
+            mockMvc.perform(post("/api/client-errors")
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"kind\":\"RENDER_CRASH\",\"message\":\"boom\"}"))
+                    .andExpect(status().isNoContent());
+            mockMvc.perform(post("/api/client-errors")
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"kind\":\"RENDER_CRASH\",\"message\":\"" + "x".repeat(301) + "\"}"))
+                    .andExpect(status().isBadRequest());
+
+            assertThat(LogCapture.fields(logs.single(LogEvents.CLIENT_ERROR)))
+                    .containsEntry("kind", "RENDER_CRASH")
+                    .containsEntry("clientMessage", "boom");
+        }
     }
 }

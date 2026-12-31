@@ -1,3 +1,4 @@
+import { reportClientError } from '../lib/errorReporting';
 import type {
   AiConfig,
   BatchEnrichmentResult,
@@ -95,6 +96,23 @@ function resolveApiBaseUrl(override?: string): string {
   return raw.endsWith('/') ? raw.slice(0, -1) : raw;
 }
 
+/**
+ * Logs a failed call to the console. The query string is dropped because it can hold a typed topic.
+ * These are not reported to the backend: it already logged the ones it answered, and it cannot
+ * receive a report about being unreachable.
+ */
+function logApiFailure(
+  method: string,
+  path: string,
+  outcome: string,
+  requestId?: string | null,
+): void {
+  console.warn(
+    `[mind-palace] ${method} ${path.split('?')[0]} failed: ${outcome}` +
+      (requestId ? ` (requestId ${requestId})` : ''),
+  );
+}
+
 async function requestJson<T>(
   path: string,
   options?: {
@@ -135,6 +153,7 @@ async function requestJson<T>(
       throw err;
     }
     const detail = err instanceof Error ? err.message : 'Network error';
+    logApiFailure(method, path, `network error: ${detail}`);
     throw new BrainApiError(
       `Could not reach Mind Palace backend (${detail}). Ensure the Spring Boot server is running on port 8080.`,
       { detail, isNetworkError: true },
@@ -145,7 +164,11 @@ async function requestJson<T>(
     return null;
   }
 
+  // Optional chaining: test doubles omit headers.
+  const requestId = response.headers?.get('X-Request-Id');
+
   if (!response.ok) {
+    logApiFailure(method, path, `HTTP ${response.status}`, requestId);
     let errorDetail = `HTTP ${response.status}`;
     try {
       const payload = (await response.json()) as { message?: string; error?: string };
@@ -171,7 +194,14 @@ async function requestJson<T>(
     return null;
   }
 
-  return (await response.json()) as T;
+  try {
+    return (await response.json()) as T;
+  } catch (err) {
+    if (!(err instanceof DOMException && err.name === 'AbortError')) {
+      reportClientError('INVALID_API_RESPONSE', err, requestId);
+    }
+    throw err;
+  }
 }
 
 export async function fetchHealthStatus(

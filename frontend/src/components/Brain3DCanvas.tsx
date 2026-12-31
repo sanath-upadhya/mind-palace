@@ -7,6 +7,7 @@ import {
   getAxonControlPoint3D,
   projectNeuronsTo3D,
 } from '../lib/brain3dLayout';
+import { reportClientError } from '../lib/errorReporting';
 import type { Brain3DPoint } from '../lib/brain3dLayout';
 import { canonicalSynapseKey, indexCascade, indexShortestPath } from '../lib/cascade';
 import { getHeatColor, indexHeatmapByNeuron } from '../lib/memoryHeat';
@@ -473,7 +474,8 @@ export function Brain3DCanvas({
         alpha: true,
         powerPreference: 'high-performance',
       });
-    } catch {
+    } catch (err) {
+      reportClientError('WEBGL_INIT_FAILED', err);
       setWebglSupported(false);
       return undefined;
     }

@@ -8,6 +8,7 @@ import com.sanathupadhya.mindpalace.domain.FireCascade;
 import com.sanathupadhya.mindpalace.domain.Neuron;
 import com.sanathupadhya.mindpalace.domain.ShortestPath;
 import com.sanathupadhya.mindpalace.domain.Synapse;
+import com.sanathupadhya.mindpalace.observability.LogEvents;
 import com.sanathupadhya.mindpalace.service.BrainService;
 import com.sanathupadhya.mindpalace.service.BrainService.UpdateNeuronCommand;
 import jakarta.servlet.http.HttpServletRequest;
@@ -15,6 +16,8 @@ import jakarta.validation.Valid;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -30,6 +33,8 @@ import org.springframework.web.bind.annotation.RestController;
 @RestController
 @RequestMapping("/api")
 public class BrainController {
+
+    private static final Logger log = LoggerFactory.getLogger(BrainController.class);
 
     private final BrainService brainService;
     private final EmbeddingProvider embeddingProvider;
@@ -129,6 +134,11 @@ public class BrainController {
                 req.sourceUrl(),
                 req.published()
         );
+        log.atInfo()
+                .addKeyValue(LogEvents.EVENT, LogEvents.NEURON_CREATED)
+                .addKeyValue("neuronId", created.id())
+                .addKeyValue("enrichmentStatus", created.enrichmentStatus())
+                .log("Neuron created");
         return ResponseEntity.status(HttpStatus.CREATED).body(created);
     }
 
@@ -137,7 +147,7 @@ public class BrainController {
             @PathVariable String id,
             @Valid @RequestBody UpdateNeuronRequest req
     ) {
-        return brainService.updateNeuron(id, new UpdateNeuronCommand(
+        Neuron updated = brainService.updateNeuron(id, new UpdateNeuronCommand(
                 req.label(),
                 req.title(),
                 req.summary(),
@@ -150,11 +160,21 @@ public class BrainController {
                 req.published(),
                 req.enrichmentStatus()
         ));
+        log.atInfo()
+                .addKeyValue(LogEvents.EVENT, LogEvents.NEURON_UPDATED)
+                .addKeyValue("neuronId", updated.id())
+                .addKeyValue("enrichmentStatus", updated.enrichmentStatus())
+                .log("Neuron updated");
+        return updated;
     }
 
     @DeleteMapping("/neurons/{id}")
     public ResponseEntity<Void> deleteNeuron(@PathVariable String id) {
         brainService.deleteNeuron(id);
+        log.atInfo()
+                .addKeyValue(LogEvents.EVENT, LogEvents.NEURON_DELETED)
+                .addKeyValue("neuronId", id)
+                .log("Neuron deleted");
         return ResponseEntity.noContent().build();
     }
 
@@ -180,6 +200,11 @@ public class BrainController {
                 req.kind(),
                 req.explanation()
         );
+        log.atInfo()
+                .addKeyValue(LogEvents.EVENT, LogEvents.SYNAPSE_CREATED)
+                .addKeyValue("sourceId", created.sourceId())
+                .addKeyValue("targetId", created.targetId())
+                .log("Synapse created");
         return ResponseEntity.status(HttpStatus.CREATED).body(created);
     }
 
@@ -189,6 +214,11 @@ public class BrainController {
             @RequestParam String targetId
     ) {
         brainService.deleteSynapse(sourceId, targetId);
+        log.atInfo()
+                .addKeyValue(LogEvents.EVENT, LogEvents.SYNAPSE_DELETED)
+                .addKeyValue("sourceId", sourceId)
+                .addKeyValue("targetId", targetId)
+                .log("Synapse deleted");
         return ResponseEntity.noContent().build();
     }
 

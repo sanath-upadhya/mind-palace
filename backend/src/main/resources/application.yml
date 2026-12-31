@@ -12,7 +12,20 @@ spring:
 server:
   port: ${PORT:8080}
 
+# The production image switches the console to JSON via LOGGING_STRUCTURED_FORMAT_CONSOLE (see
+# backend/Dockerfile). Local runs stay human-readable, with structured fields shown before the message.
+logging:
+  pattern:
+    level: "%5p [%X{requestId:-}] [%kvp{NONE}]"
+  structured:
+    json:
+      add:
+        service: mind-palace-backend
+
 mindpalace:
+  logging:
+    slow-request-ms: ${MINDPALACE_SLOW_REQUEST_MS:3000}
+    db-probe-seconds: ${MINDPALACE_DB_PROBE_SECONDS:60}
   auth:
     enabled: ${MINDPALACE_AUTH_ENABLED:false}
     owner-token: ${MINDPALACE_OWNER_TOKEN:}

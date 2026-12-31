@@ -1,5 +1,6 @@
 package com.sanathupadhya.mindpalace.auth;
 
+import com.sanathupadhya.mindpalace.observability.LogEvents;
 import jakarta.servlet.http.HttpServletRequest;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -30,8 +31,10 @@ public class OwnerAuthService {
         } else {
             this.expectedTokenDigest = null;
             if (authProperties.enabled()) {
-                log.warn("MINDPALACE_AUTH_ENABLED is true but MINDPALACE_OWNER_TOKEN is blank; "
-                        + "all mutating/owner endpoints will reject requests with 401 Unauthorized.");
+                log.atError()
+                        .addKeyValue(LogEvents.EVENT, LogEvents.AUTH_CONFIG_INVALID)
+                        .log("MINDPALACE_AUTH_ENABLED is true but MINDPALACE_OWNER_TOKEN is blank; "
+                                + "all mutating/owner endpoints will reject requests with 401 Unauthorized.");
             }
         }
     }

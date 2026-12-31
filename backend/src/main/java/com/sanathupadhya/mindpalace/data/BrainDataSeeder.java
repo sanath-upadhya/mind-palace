@@ -3,6 +3,7 @@ package com.sanathupadhya.mindpalace.data;
 import com.sanathupadhya.mindpalace.domain.Neuron;
 import com.sanathupadhya.mindpalace.domain.RecallPrompt;
 import com.sanathupadhya.mindpalace.domain.Synapse;
+import com.sanathupadhya.mindpalace.observability.LogEvents;
 import com.sanathupadhya.mindpalace.repository.NeuronRepository;
 import com.sanathupadhya.mindpalace.repository.RecallRepository;
 import com.sanathupadhya.mindpalace.repository.SynapseRepository;
@@ -68,7 +69,11 @@ public class BrainDataSeeder implements ApplicationRunner {
             recallRepository.insert(prompt);
             promptCount++;
         }
-        log.info("Seeded Mind Palace database with {} neurons, {} synapses, and {} recall prompts.",
-                neuronCount, synapseCount, promptCount);
+        log.atInfo()
+                .addKeyValue(LogEvents.EVENT, LogEvents.SEED_COMPLETED)
+                .addKeyValue("neurons", neuronCount)
+                .addKeyValue("synapses", synapseCount)
+                .addKeyValue("recallPrompts", promptCount)
+                .log("Seeded the empty Mind Palace database");
     }
 }

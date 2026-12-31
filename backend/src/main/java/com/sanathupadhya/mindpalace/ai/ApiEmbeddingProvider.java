@@ -78,8 +78,9 @@ public class ApiEmbeddingProvider implements EmbeddingProvider {
                     .body(String.class);
         } catch (RestClientException ex) {
             String safeDetail = AiProviderException.redactSecret(ex.getMessage(), settings.apiKey());
-            throw new AiProviderException(
-                    "External API embedding request failed against " + settings.baseUrl() + ": " + safeDetail
+            throw AiProviderException.withoutCause(
+                    "External API embedding request failed against " + settings.baseUrl() + ": " + safeDetail,
+                    ex
             );
         }
         return parseGeminiEmbeddingResponse(rawResponse);
@@ -106,8 +107,9 @@ public class ApiEmbeddingProvider implements EmbeddingProvider {
                     .body(String.class);
         } catch (RestClientException ex) {
             String safeDetail = AiProviderException.redactSecret(ex.getMessage(), settings.apiKey());
-            throw new AiProviderException(
-                    "External API embedding request failed against " + settings.baseUrl() + ": " + safeDetail
+            throw AiProviderException.withoutCause(
+                    "External API embedding request failed against " + settings.baseUrl() + ": " + safeDetail,
+                    ex
             );
         }
         return parseOpenAiEmbeddingResponse(rawResponse);
