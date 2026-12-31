@@ -86,8 +86,9 @@ public class ApiThreaderProvider implements ThreaderProvider {
                     .body(String.class);
         } catch (RestClientException ex) {
             String safeDetail = AiProviderException.redactSecret(ex.getMessage(), settings.apiKey());
-            throw new AiProviderException(
-                    "External API threader request failed against " + settings.baseUrl() + ": " + safeDetail
+            throw AiProviderException.withoutCause(
+                    "External API threader request failed against " + settings.baseUrl() + ": " + safeDetail,
+                    ex
             );
         }
 
@@ -130,8 +131,9 @@ public class ApiThreaderProvider implements ThreaderProvider {
                     .body(String.class);
         } catch (RestClientException ex) {
             String safeDetail = AiProviderException.redactSecret(ex.getMessage(), settings.apiKey());
-            throw new AiProviderException(
-                    "External API threader request failed against " + settings.baseUrl() + ": " + safeDetail
+            throw AiProviderException.withoutCause(
+                    "External API threader request failed against " + settings.baseUrl() + ": " + safeDetail,
+                    ex
             );
         }
 

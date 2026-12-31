@@ -20,6 +20,9 @@ WORKDIR /app
 COPY --from=build /workspace/app.jar app.jar
 USER mindpalace
 
+# One JSON object per log line so alert rules can match on fields (docs/logging.md).
+ENV LOGGING_STRUCTURED_FORMAT_CONSOLE=logstash
+
 EXPOSE 8080
 HEALTHCHECK --interval=10s --timeout=3s --start-period=45s --retries=5 \
     CMD curl -fsS http://127.0.0.1:8080/api/health >/dev/null || exit 1

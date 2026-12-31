@@ -4,6 +4,7 @@ A personal digital **Mind Palace** modeled as a living human brain (`mind.sanath
 
 ## Design & Mockup
 - [docs/spec.md](docs/spec.md) — product vision, core features, Active Recall priority, and VPS-friendly architecture.
+- [docs/logging.md](docs/logging.md) — log format, event catalogue, and suggested alerts.
 - [docs/mockup-brain.html](docs/mockup-brain.html) — interactive human-brain activation mockup (open directly in a browser).
 
 ## Repository Layout
@@ -143,6 +144,9 @@ sudo journalctl -u mind-palace-deploy -n 30 --no-pager
 ```
 
 *(Note: if your GHCR packages are private, run `docker login ghcr.io` once as root on the VPS, or make both packages public in GitHub → Packages settings so pulls work without a token.)*
+
+## Logging
+Production logs are one JSON object per line, and every line worth alerting on carries a stable `event` name. See [docs/logging.md](docs/logging.md) for the event catalogue and suggested alerts.
 
 ## Workflow & Branch Protection
 `main` is protected:

@@ -10,6 +10,7 @@ import com.sanathupadhya.mindpalace.ai.ThreaderProvider.ProposedSynapse;
 import com.sanathupadhya.mindpalace.domain.EnrichmentStatus;
 import com.sanathupadhya.mindpalace.domain.Neuron;
 import com.sanathupadhya.mindpalace.domain.Synapse;
+import com.sanathupadhya.mindpalace.observability.LogEvents;
 import com.sanathupadhya.mindpalace.repository.NeuronRepository;
 import com.sanathupadhya.mindpalace.repository.NeuronRepository.NeighborMatch;
 import com.sanathupadhya.mindpalace.repository.SynapseRepository;
@@ -21,8 +22,11 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.TimeUnit;
+import java.util.function.Supplier;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.slf4j.event.Level;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 
@@ -87,15 +91,7 @@ public class EnrichmentService {
         try {
             return enrichNeuron(capturedNeuron.id()).neuron();
         } catch (RuntimeException ex) {
-            String safeMessage = AiProviderException.redactSecret(
-                    ex.getMessage(),
-                    aiProperties.api().apiKey()
-            );
-            log.warn(
-                    "Instant API enrichment failed during capture of neuron '{}'; keeping as PENDING: {}",
-                    capturedNeuron.id(),
-                    safeMessage
-            );
+            logNeuronFailure(capturedNeuron.id(), "capture", ex);
             return neuronRepository.findById(capturedNeuron.id()).orElse(capturedNeuron);
         }
     }
@@ -117,7 +113,12 @@ public class EnrichmentService {
         boolean embeddingUpdated = false;
         Optional<List<Double>> queryEmbedding;
         if (embeddingProvider.mode() != AiMode.PRECOMPUTED) {
-            List<Double> rawVector = embeddingProvider.embed(buildEmbeddingText(source));
+            List<Double> rawVector = timedAiCall(
+                    "embedding",
+                    embeddingProvider.mode(),
+                    source.id(),
+                    () -> embeddingProvider.embed(buildEmbeddingText(source))
+            );
             List<Double> adaptedVector = adaptVectorDimensions(rawVector);
             neuronRepository.updateEmbedding(source.id(), adaptedVector);
             embeddingUpdated = true;
@@ -127,6 +128,7 @@ public class EnrichmentService {
         }
 
         int candidatesEvaluated = 0;
+        int proposalsReceived = 0;
         List<Synapse> createdSynapses = List.of();
         if (threaderProvider.mode() != AiMode.PRECOMPUTED) {
             List<Neuron> candidates = selectCrossDomainCandidates(
@@ -136,13 +138,26 @@ public class EnrichmentService {
             );
             candidatesEvaluated = candidates.size();
             if (!candidates.isEmpty()) {
-                List<ProposedSynapse> proposals = threaderProvider.suggestSynapses(source, candidates);
+                List<ProposedSynapse> proposals = timedAiCall(
+                        "threading",
+                        threaderProvider.mode(),
+                        source.id(),
+                        () -> threaderProvider.suggestSynapses(source, candidates)
+                );
+                proposalsReceived = proposals == null ? 0 : proposals.size();
                 createdSynapses = persistValidSynapses(source, proposals);
             }
         }
 
         neuronRepository.updateEnrichmentStatus(source.id(), EnrichmentStatus.READY);
         Neuron readyNeuron = neuronRepository.findById(source.id()).orElseThrow();
+        log.atInfo()
+                .addKeyValue(LogEvents.EVENT, LogEvents.ENRICHMENT_NEURON_COMPLETED)
+                .addKeyValue("neuronId", source.id())
+                .addKeyValue("candidates", candidatesEvaluated)
+                .addKeyValue("proposalsReceived", proposalsReceived)
+                .addKeyValue("synapsesCreated", createdSynapses.size())
+                .log("Neuron enriched");
         return new NeuronEnrichmentResult(
                 readyNeuron,
                 embeddingUpdated,
@@ -198,17 +213,31 @@ public class EnrichmentService {
                         ex.getMessage(),
                         aiProperties.api().apiKey()
                 );
-                log.warn("Failed to enrich pending neuron '{}': {}", neuron.id(), safeError);
+                logNeuronFailure(neuron.id(), "batch", ex);
                 failures.add(new EnrichmentFailure(neuron.id(), safeError));
             }
         }
 
         if (!batch.isEmpty() && results.isEmpty() && !failures.isEmpty()) {
+            log.atError()
+                    .addKeyValue(LogEvents.EVENT, LogEvents.ENRICHMENT_BATCH_FAILED)
+                    .addKeyValue("attempted", batch.size())
+                    .addKeyValue("failed", failures.size())
+                    .log("Batch enrichment failed for every neuron");
             throw new AiProviderException(
                     "Batch enrichment failed for all " + failures.size()
                             + " pending neuron(s): " + failures.get(0).error()
             );
         }
+
+        log.atLevel(failures.isEmpty() ? Level.INFO : Level.WARN)
+                .addKeyValue(LogEvents.EVENT, LogEvents.ENRICHMENT_BATCH_COMPLETED)
+                .addKeyValue("attempted", batch.size())
+                .addKeyValue("enriched", results.size())
+                .addKeyValue("failed", failures.size())
+                .addKeyValue("stillPending", allPending.size() - results.size())
+                .addKeyValue("synapsesCreated", totalSynapsesCreated)
+                .log("Batch enrichment finished");
 
         return new BatchEnrichmentResult(
                 embedModeName,
@@ -222,10 +251,56 @@ public class EnrichmentService {
         );
     }
 
+    private static <T> T timedAiCall(String operation, AiMode provider, String neuronId, Supplier<T> call) {
+        long startNanos = System.nanoTime();
+        try {
+            T result = call.get();
+            log.atInfo()
+                    .addKeyValue(LogEvents.EVENT, LogEvents.AI_CALL_COMPLETED)
+                    .addKeyValue("operation", operation)
+                    .addKeyValue("provider", provider)
+                    .addKeyValue("neuronId", neuronId)
+                    .addKeyValue("durationMs", elapsedMs(startNanos))
+                    .log("AI provider call completed");
+            return result;
+        } catch (AiProviderException ex) {
+            // The message is left out: it can quote model output derived from private notes.
+            log.atWarn()
+                    .addKeyValue(LogEvents.EVENT, LogEvents.AI_CALL_FAILED)
+                    .addKeyValue("operation", operation)
+                    .addKeyValue("provider", provider)
+                    .addKeyValue("neuronId", neuronId)
+                    .addKeyValue("durationMs", elapsedMs(startNanos))
+                    .addKeyValue("reason", ex.reason())
+                    .addKeyValue("providerStatus", ex.httpStatus())
+                    .log("AI provider call failed");
+            throw ex;
+        }
+    }
+
+    private static long elapsedMs(long startNanos) {
+        return TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNanos);
+    }
+
+    /** Provider failures are detailed by {@code ai.call.failed}; anything else is a bug, so keep its stack. */
+    private static void logNeuronFailure(String neuronId, String trigger, RuntimeException ex) {
+        boolean providerFailure = ex instanceof AiProviderException;
+        log.atLevel(providerFailure ? Level.WARN : Level.ERROR)
+                .addKeyValue(LogEvents.EVENT, LogEvents.ENRICHMENT_NEURON_FAILED)
+                .addKeyValue("neuronId", neuronId)
+                .addKeyValue("trigger", trigger)
+                .addKeyValue("errorType", ex.getClass().getSimpleName())
+                .setCause(providerFailure ? null : ex)
+                .log("Neuron enrichment failed; it stays PENDING");
+    }
+
     private void validateActiveProviderConfiguration() {
         boolean usesApi = embeddingProvider.mode() == AiMode.API
                 || threaderProvider.mode() == AiMode.API;
         if (usesApi && !aiProperties.api().hasApiKey()) {
+            log.atError()
+                    .addKeyValue(LogEvents.EVENT, LogEvents.AI_CONFIG_INVALID)
+                    .log("AI provider mode is 'api' but AI_API_KEY is missing; enrichment cannot run");
             throw new AiConfigurationException(
                     "AI_API_KEY is missing. Configure AI_API_KEY to use AI provider mode 'api', "
                             + "or switch AI_PROVIDER to 'precomputed' or 'ollama'."
@@ -327,7 +402,11 @@ public class EnrichmentService {
             try {
                 created.add(synapseRepository.insert(synapse));
             } catch (DataIntegrityViolationException ex) {
-                log.debug("Ignoring concurrent duplicate synapse {} <-> {}", source.id(), targetId);
+                log.atDebug()
+                        .addKeyValue(LogEvents.EVENT, LogEvents.ENRICHMENT_SYNAPSE_DUPLICATE)
+                        .addKeyValue("sourceId", source.id())
+                        .addKeyValue("targetId", targetId)
+                        .log("Ignoring concurrent duplicate synapse");
             }
         }
         return List.copyOf(created);

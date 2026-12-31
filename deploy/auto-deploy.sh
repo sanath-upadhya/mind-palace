@@ -46,16 +46,28 @@ ROLLBACK_WEB="mind-palace-web:rollback"
 STATE_FILE="$APP_DIR/.deploy-state"
 UP_TIMEOUT=300
 
-log() {
-  printf '%s mind-palace-deploy: %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$*"
+json_escape() {
+  local value="$1"
+  value="${value//\\/\\\\}"
+  value="${value//\"/\\\"}"
+  printf '%s' "${value//[[:cntrl:]]/ }"
 }
 
-cd "$APP_DIR" || { log "ERROR: cannot cd to $APP_DIR"; exit 1; }
+# log LEVEL EVENT MESSAGE writes one JSON line; event names are listed in docs/logging.md.
+log() {
+  printf '{"@timestamp":"%s","level":"%s","service":"mind-palace-deploy","event":"%s","message":"%s"}\n' \
+    "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$1" "$2" "$(json_escape "$3")"
+}
+
+# systemd stops a run that exceeds TimeoutStartSec, possibly halfway through a deploy.
+trap 'log ERROR deploy.interrupted "deploy run was stopped before it finished"; exit 143' TERM INT
+
+cd "$APP_DIR" || { log ERROR deploy.config_invalid "cannot cd to $APP_DIR"; exit 1; }
 
 # One deploy at a time; a slow pull/restart must not stack up timer runs.
 exec 9>"$APP_DIR/.deploy.lock"
 if ! flock -n 9; then
-  log "another deploy is already running; skipping this cycle"
+  log INFO deploy.already_running "another deploy is already running; skipping this cycle"
   exit 0
 fi
 
@@ -91,11 +103,11 @@ running_image_id() {
 }
 
 if ! docker pull --quiet "$BACKEND_IMAGE" >/dev/null; then
-  log "ERROR: docker pull $BACKEND_IMAGE failed (registry unreachable or package not public?)"
+  log ERROR deploy.pull_failed "docker pull $BACKEND_IMAGE failed (registry unreachable or package not public?)"
   exit 1
 fi
 if ! docker pull --quiet "$WEB_IMAGE" >/dev/null; then
-  log "ERROR: docker pull $WEB_IMAGE failed (registry unreachable or package not public?)"
+  log ERROR deploy.pull_failed "docker pull $WEB_IMAGE failed (registry unreachable or package not public?)"
   exit 1
 fi
 
@@ -114,12 +126,12 @@ fi
 if [ -f "$STATE_FILE" ]; then
   failed_pair="$(head -n 1 "$STATE_FILE")"
   if [ "$pulled_pair" = "$failed_pair" ]; then
-    log "skipping $pulled_pair: this release failed a previous deploy; push a fixed release to retry"
+    log WARN deploy.release_blocked "skipping $pulled_pair: this release failed a previous deploy; push a fixed release to retry"
     exit 0
   fi
 fi
 
-log "new release backend=$pulled_backend_id web=$pulled_web_id (running backend=${running_backend_id:-none} web=${running_web_id:-none}); deploying"
+log INFO deploy.started "new release backend=$pulled_backend_id web=$pulled_web_id (running backend=${running_backend_id:-none} web=${running_web_id:-none}); deploying"
 
 rollback_available=0
 if [ -n "$running_backend_id" ] && [ -n "$running_web_id" ]; then
@@ -127,27 +139,27 @@ if [ -n "$running_backend_id" ] && [ -n "$running_web_id" ]; then
     && docker tag "$running_web_id" "$ROLLBACK_WEB" 2>/dev/null; then
     rollback_available=1
   else
-    log "WARNING: could not tag running images for rollback; rollback will NOT be available for this deploy"
+    log WARN deploy.rollback_unavailable "could not tag running images for rollback; rollback will NOT be available for this deploy"
   fi
 fi
 
 if compose_up "$BACKEND_IMAGE" "$WEB_IMAGE" && check_health; then
   rm -f "$STATE_FILE"
-  log "deploy OK: backend=$pulled_backend_id web=$pulled_web_id, health checks passed"
+  log INFO deploy.succeeded "backend=$pulled_backend_id web=$pulled_web_id, health checks passed"
   exit 0
 fi
 
-log "ERROR: deploy failed health checks; recording failed release pair"
+log ERROR deploy.failed "release did not start or failed health checks: backend=$pulled_backend_id web=$pulled_web_id; recording failed release pair"
 printf '%s\nfailed %s\n' "$pulled_pair" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >"$STATE_FILE"
 
 if [ "$rollback_available" -eq 1 ]; then
-  log "rolling back to previous backend=$running_backend_id web=$running_web_id"
+  log WARN deploy.rollback_started "rolling back to previous backend=$running_backend_id web=$running_web_id"
   if compose_up "$ROLLBACK_BACKEND" "$ROLLBACK_WEB" && check_health; then
-    log "rollback OK: previous version restored and healthy"
+    log WARN deploy.rollback_succeeded "previous version restored and healthy"
   else
-    log "ERROR: rollback also failed health checks; manual intervention needed"
+    log ERROR deploy.rollback_failed "rollback also failed health checks; manual intervention needed"
   fi
 else
-  log "ERROR: no rollback images available; manual intervention needed"
+  log ERROR deploy.rollback_failed "no rollback images available; manual intervention needed"
 fi
 exit 1

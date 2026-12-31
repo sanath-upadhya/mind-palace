@@ -8,8 +8,11 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.sanathupadhya.mindpalace.AbstractPostgresIntegrationTest;
 import com.sanathupadhya.mindpalace.domain.EnrichmentStatus;
+import com.sanathupadhya.mindpalace.observability.LogCapture;
+import com.sanathupadhya.mindpalace.observability.LogEvents;
 import com.sanathupadhya.mindpalace.repository.NeuronRepository;
 import com.sanathupadhya.mindpalace.repository.SynapseRepository;
+import com.sanathupadhya.mindpalace.service.EnrichmentService;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 import java.io.IOException;
@@ -149,6 +152,36 @@ class ApiModeCaptureAndResilienceIntegrationTest extends AbstractPostgresIntegra
                 .andExpect(jsonPath("$.enrichedCount").value(1))
                 .andExpect(jsonPath("$.results[0].neuron.id").value("erasure-coding"))
                 .andExpect(jsonPath("$.results[0].neuron.enrichmentStatus").value("READY"));
+    }
+
+    @Test
+    void logsProviderOutagesWithReasonAndStatusButNeverTheApiKey() throws Exception {
+        API_AVAILABLE.set(false);
+        try (LogCapture logs = new LogCapture(EnrichmentService.class)) {
+            mockMvc.perform(post("/api/neurons")
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("""
+                                    {
+                                      "label": "Bloom Filter",
+                                      "summary": "Probabilistic set membership.",
+                                      "lobe": "PARIETAL",
+                                      "published": false
+                                    }
+                                    """))
+                    .andExpect(status().isCreated());
+            assertThat(LogCapture.fields(logs.single(LogEvents.AI_CALL_FAILED)))
+                    .containsEntry("operation", "embedding")
+                    .containsEntry("reason", "HTTP_ERROR")
+                    .containsEntry("providerStatus", "503");
+            assertThat(LogCapture.fields(logs.single(LogEvents.ENRICHMENT_NEURON_FAILED)))
+                    .containsEntry("trigger", "capture");
+
+            mockMvc.perform(post("/api/enrichment/run")).andExpect(status().isBadGateway());
+            assertThat(logs.withEvent(LogEvents.ENRICHMENT_BATCH_FAILED)).hasSize(1);
+            assertThat(logs.allText()).doesNotContain(TEST_SECRET);
+        } finally {
+            API_AVAILABLE.set(true);
+        }
     }
 
     private static void handleGeminiRequest(HttpExchange exchange) throws IOException {

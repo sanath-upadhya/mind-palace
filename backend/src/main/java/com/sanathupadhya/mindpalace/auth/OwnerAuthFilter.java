@@ -2,6 +2,8 @@ package com.sanathupadhya.mindpalace.auth;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.sanathupadhya.mindpalace.api.ApiExceptionHandler.ApiError;
+import com.sanathupadhya.mindpalace.api.ClientErrorController;
+import com.sanathupadhya.mindpalace.observability.LogEvents;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
@@ -9,6 +11,8 @@ import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
@@ -21,6 +25,8 @@ import org.springframework.web.filter.OncePerRequestFilter;
  */
 @Component
 public class OwnerAuthFilter extends OncePerRequestFilter {
+
+    private static final Logger log = LoggerFactory.getLogger(OwnerAuthFilter.class);
 
     private final OwnerAuthService ownerAuthService;
     private final ObjectMapper objectMapper;
@@ -39,12 +45,37 @@ public class OwnerAuthFilter extends OncePerRequestFilter {
         OwnerAuthContext context = ownerAuthService.resolve(request);
         request.setAttribute(OwnerAuthContext.REQUEST_ATTRIBUTE, context);
 
-        if (context.isReadOnlyVisitor() && requiresOwnerToken(request)) {
+        boolean blocked = context.isReadOnlyVisitor() && requiresOwnerToken(request);
+        if (context.isReadOnlyVisitor()) {
+            logUnauthenticated(request, blocked);
+        }
+        if (blocked) {
             writeUnauthorized(response);
             return;
         }
 
         filterChain.doFilter(request, response);
+    }
+
+    /**
+     * A wrong token is logged on every endpoint, not just blocked ones: {@code GET /api/health} also
+     * reveals whether a token is valid, so guessing would otherwise go unseen there.
+     */
+    private static void logUnauthenticated(HttpServletRequest request, boolean blocked) {
+        boolean tokenPresented =
+                OwnerAuthService.extractBearerToken(request.getHeader(HttpHeaders.AUTHORIZATION)) != null;
+        if (tokenPresented) {
+            log.atWarn()
+                    .addKeyValue(LogEvents.EVENT, LogEvents.AUTH_TOKEN_INVALID)
+                    .addKeyValue("method", request.getMethod())
+                    .addKeyValue("blocked", blocked)
+                    .log("Request presented an invalid owner token");
+        } else if (blocked) {
+            log.atInfo()
+                    .addKeyValue(LogEvents.EVENT, LogEvents.AUTH_TOKEN_MISSING)
+                    .addKeyValue("method", request.getMethod())
+                    .log("Blocked an owner-only request without a token");
+        }
     }
 
     static boolean requiresOwnerToken(HttpServletRequest request) {
@@ -60,7 +91,8 @@ public class OwnerAuthFilter extends OncePerRequestFilter {
         if ("/api/enrichment".equals(path) || path.startsWith("/api/enrichment/")) {
             return true;
         }
-        if ("POST".equalsIgnoreCase(method) && "/api/recall/answer".equals(path)) {
+        if ("POST".equalsIgnoreCase(method)
+                && ("/api/recall/answer".equals(path) || ClientErrorController.PATH.equals(path))) {
             return false;
         }
         if ("/api".equals(path) || path.startsWith("/api/")) {
