@@ -100,6 +100,7 @@ Mind Palace runs as a self-contained Compose project (`mind-palace` in `/opt/min
    cp .env.prod.example .env
    chmod 600 .env
    # Edit .env and set strong random values for POSTGRES_PASSWORD and MINDPALACE_OWNER_TOKEN
+   # (or keep them in the server's OpenBao instead: see Secrets in OpenBao below)
    ```
 2. Build and start the 3-container stack (`postgres` with `pgvector/pgvector:pg16`, non-root `backend`, and unprivileged `web` nginx proxy):
    ```bash
@@ -144,6 +145,43 @@ sudo journalctl -u mind-palace-deploy -n 30 --no-pager
 ```
 
 *(Note: if your GHCR packages are private, run `docker login ghcr.io` once as root on the VPS, or make both packages public in GitHub → Packages settings so pulls work without a token.)*
+
+### Secrets in OpenBao
+The three secrets (`POSTGRES_PASSWORD`, `MINDPALACE_OWNER_TOKEN`, and `AI_API_KEY` if used) can live in the server's shared OpenBao (run by `sanath-upadhya/server-edge`, its README's "OpenBao") instead of in `.env`. They're in `secret/mind-palace` as `postgres-password`, `owner-token` and `ai-api-key`, and Mind Palace logs in with its own AppRole, `mind-palace-init`, which can read only that. Its login is in `/etc/mind-palace/openbao` (root only). Both were set up by the OpenBao root session.
+
+With `COMPOSE_FILE=docker-compose.prod.yml:docker-compose.openbao.yml` in `.env`, both `docker compose` and `deploy/auto-deploy.sh` add [`docker-compose.openbao.yml`](docker-compose.openbao.yml). Before each deploy its one-off `secrets-init` container reads the secret and writes one file per secret into the Docker volume `mind-palace_openbao-secrets` (owner uid 10001, mode 400). The backend reads them as settings of the same names and PostgreSQL reads its password from the same file, so none of them is an environment variable any more. The volume keeps them across restarts and reboots. To change a secret, change it in OpenBao and run `secrets-init` again (step 2), then `up` (step 5).
+
+Switching over, once, as root on the server:
+
+1. Pull this change (the timer never pulls the checkout), and keep a copy of `.env` to go back to:
+   ```bash
+   cd /opt/mind-palace && git pull --ff-only origin main
+   ```
+   ```bash
+   install -m 600 .env /root/mind-palace.env.before-openbao
+   ```
+2. Copy the secrets from OpenBao into the new volume, which nothing uses yet:
+   ```bash
+   COMPOSE_FILE=docker-compose.prod.yml:docker-compose.openbao.yml docker compose --profile openbao-init run --rm --no-deps -T secrets-init
+   ```
+3. Check they match `.env`. Each line should end with `same` (the AI key line says `not set` if you don't use one):
+   ```bash
+   docker run --rm --env-file .env -v mind-palace_openbao-secrets:/new:ro alpine sh -c 'c() { [ "$1" = "$(cat /new/$2 2>/dev/null)" ] && echo "$2 same" || echo "$2 DIFFERENT"; }; c "$POSTGRES_PASSWORD" SPRING_DATASOURCE_PASSWORD; c "$MINDPALACE_OWNER_TOKEN" MINDPALACE_OWNER_TOKEN; if [ -n "$AI_API_KEY" ]; then c "$AI_API_KEY" AI_API_KEY; else echo "AI_API_KEY not set"; fi'
+   ```
+4. Take the secrets out of `.env` and add the compose files:
+   ```bash
+   sed -i '/^POSTGRES_PASSWORD=/d; /^MINDPALACE_OWNER_TOKEN=/d; /^AI_API_KEY=/d' .env
+   ```
+   ```bash
+   echo 'COMPOSE_FILE=docker-compose.prod.yml:docker-compose.openbao.yml' >> .env
+   ```
+5. Restart on the running release's images, reading the secrets from the volume:
+   ```bash
+   MINDPALACE_BACKEND_IMAGE=ghcr.io/sanath-upadhya/mind-palace-backend:latest MINDPALACE_WEB_IMAGE=ghcr.io/sanath-upadhya/mind-palace-web:latest docker compose up -d --no-build --wait
+   ```
+6. Check it: `curl -fsS http://127.0.0.1:3500/api/health` says `"status":"UP"`, and signing in with the owner token at `https://mind.sanathupadhya.com` works.
+
+To go back: `cp /root/mind-palace.env.before-openbao .env` and run step 5 again. Once it has run for a few days, delete `/root/mind-palace.env.before-openbao`, the last copy of the secrets outside OpenBao.
 
 ## Logging
 Production logs are one JSON object per line, and every line worth alerting on carries a stable `event` name. See [docs/logging.md](docs/logging.md) for the event catalogue and suggested alerts.
