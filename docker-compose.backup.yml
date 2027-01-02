@@ -1,0 +1,60 @@
+# Nightly backups of Mind Palace's database, encrypted and copied off the server.
+#
+# Used on top of docker-compose.prod.yml when COMPOSE_FILE in /opt/mind-palace/.env lists it, e.g.
+#   COMPOSE_FILE=docker-compose.prod.yml:docker-compose.openbao.yml:docker-compose.backup.yml
+# (docker compose and deploy/auto-deploy.sh both read it). Without it nothing here is used.
+#
+# The backup service (deploy/backup/) runs pg_dump every night at BACKUP_AT, encrypts the dump
+# with age to BACKUP_AGE_RECIPIENT, keeps 3 copies in its volume and copies each to BACKUP_REMOTE
+# with rclone (7 daily, 4 weekly, 6 monthly). It's the same key, bucket and rclone login as the
+# Hold'em app's and Churn of Ages' backups, in its own folder. Its image is built on the server
+# from deploy/backup (docker compose builds it the first time it's needed). README.md, "Backups",
+# has the setup and the restore.
+#
+# Settings in .env (not secrets):
+#   BACKUP_AGE_RECIPIENT   the age public key, the same as BACKUP_AGE_RECIPIENT in
+#                          /etc/holdem/holdem.env (required)
+#   BACKUP_REMOTE          rclone destination, e.g. b2:YOUR-BUCKET/mind-palace (required)
+#   BACKUP_RCLONE_CONFIG   rclone config with its credentials (default /etc/holdem/rclone.conf)
+#   BACKUP_AT              nightly backup time, HH:MM UTC (default 04:30, after Churn's 04:00)
+#   HEALTHCHECKS_BACKUP_URL  Healthchecks.io ping URL after each backup (optional)
+# The database password is read the same way as the backend's: from OpenBao's copy when
+# docker-compose.openbao.yml is in COMPOSE_FILE, else POSTGRES_PASSWORD.
+
+services:
+  backup:
+    image: mind-palace-backup:local
+    build:
+      context: ./deploy/backup
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"
+    deploy:
+      resources:
+        limits:
+          memory: 128m
+    environment:
+      BACKUP_AGE_RECIPIENT: ${BACKUP_AGE_RECIPIENT:?Set BACKUP_AGE_RECIPIENT in .env to the age public key for backups}
+      BACKUP_REMOTE: ${BACKUP_REMOTE:?Set BACKUP_REMOTE in .env to the rclone destination for backups}
+      BACKUP_AT: ${BACKUP_AT:-04:30}
+      HEALTHCHECKS_BACKUP_URL: ${HEALTHCHECKS_BACKUP_URL:-}
+      RCLONE_CONFIG: /config/rclone.conf
+      PG_DB: ${POSTGRES_DB:-mindpalace}
+      PG_USER: ${POSTGRES_USER:-mindpalace}
+      # Used only when the OpenBao copy below is empty (secrets still in .env).
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-}
+    volumes:
+      - backups:/backups
+      - ${BACKUP_RCLONE_CONFIG:-/etc/holdem/rclone.conf}:/config/rclone.conf:ro
+      # OpenBao's copy of the password (docker-compose.openbao.yml fills it); empty otherwise.
+      - openbao-secrets:/run/secrets:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+volumes:
+  backups:
+  openbao-secrets:

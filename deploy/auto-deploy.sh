@@ -8,8 +8,9 @@
 #   1. Pull ghcr.io/sanath-upadhya/mind-palace-backend:latest and
 #      ghcr.io/sanath-upadhya/mind-palace-web:latest.
 #   2. If both image IDs match the running containers, exit quietly.
-#   3. Otherwise tag the currently running images for rollback, bring up the
-#      new images via docker-compose.prod.yml, and check /healthz + /api/health.
+#   3. Otherwise back up the database (when backups are on), tag the currently
+#      running images for rollback, bring up the new images via
+#      docker-compose.prod.yml, and check /healthz + /api/health.
 #   4. If health checks fail, record the failed pair in .deploy-state (so it is
 #      not retried every 5 minutes) and roll back to the previous images.
 #
@@ -163,6 +164,15 @@ else
       exit 1
     fi
   done
+fi
+
+# A backup before the new release starts (its migrations only go forward), when backups are on
+# (docker-compose.backup.yml) and the backup service runs. If it fails, nothing is deployed.
+if [ -n "$(docker compose ps --status running --quiet backup 2>/dev/null)" ]; then
+  if ! backup_out="$(docker compose exec -T backup backup.sh 2>&1)"; then
+    log ERROR deploy.backup_failed "the backup before the deploy failed: $(printf '%s' "$backup_out" | tail -n 2 | tr '\n' ' '); the running release stays"
+    exit 1
+  fi
 fi
 
 log INFO deploy.started "new release backend=$pulled_backend_id web=$pulled_web_id (running backend=${running_backend_id:-none} web=${running_web_id:-none}); deploying"

@@ -11,6 +11,7 @@ When you add, rename, or remove an event, update this file in the same change. B
 | `mind-palace-backend` | Spring Boot, including browser crash reports | `docker compose -f docker-compose.prod.yml logs --no-log-prefix backend` |
 | `mind-palace-web` | nginx access log | `docker compose -f docker-compose.prod.yml logs --no-log-prefix web` |
 | `mind-palace-deploy` | `deploy/auto-deploy.sh` | `journalctl -u mind-palace-deploy -o cat` |
+| `mind-palace-backup` | `deploy/backup/` (with `docker-compose.backup.yml`) | `docker compose logs --no-log-prefix backup` |
 
 Some lines are not JSON: PostgreSQL's own log, nginx's error log and startup output, and Docker's output during a deploy. Alert tooling should skip lines that do not parse.
 
@@ -94,9 +95,20 @@ Failed API calls appear only in the browser console, because the server already 
 | `deploy.rollback_failed` | ERROR | **The site is probably down** |
 | `deploy.rollback_unavailable` | WARN | This deploy has no version to fall back to |
 | `deploy.release_blocked` | WARN | Repeats every 5 minutes until a fixed release is pushed |
-| `deploy.interrupted`, `deploy.config_invalid` | ERROR | The run was stopped midway / the app directory is missing |
+| `deploy.interrupted`, `deploy.config_invalid` | ERROR | The run was stopped midway / the app directory, a required secret in `.env`, or OpenBao's copy of the secrets is missing |
+| `deploy.backup_failed` | ERROR | The backup before a deploy failed, so nothing was deployed |
 
 A run that finds nothing new logs nothing.
+
+### Backup
+| Event | Level | When |
+|---|---|---|
+| `backup_scheduled` | INFO | The backup service started (fields `at`, `remote`) |
+| `backup_written`, `backup_copied`, `backup_done` | INFO | A backup was written / copied off the machine / finished (`file`, `bytes`, `seconds`, `to`) |
+| `backup_pruned` | INFO | An old backup was removed (`file`, `from`) |
+| `backup_failed` | ERROR | A backup failed (`step`: password, dump_postgres, encrypt, copy_daily, ...) |
+| `backup_retry_scheduled` | WARN | It tries again in an hour |
+| `backup_ping_failed`, `backup_prune_failed` | WARN | Healthchecks.io or listing old copies failed; the backup itself worked |
 
 ## Suggested alerts
 
@@ -111,6 +123,7 @@ Thresholds are starting points, not measurements.
 | Soon | any `http.request.failed` |
 | Soon | `auth.token.invalid` 10 times in 5 minutes |
 | Soon | `deploy.failed`, or `deploy.pull_failed` 3 times in a row |
+| Soon | `backup_failed`, or `deploy.backup_failed` |
 | Soon | `auth.config.invalid`, `ai.config.invalid`, or `enrichment.batch.failed` |
 | Daily digest | `client.error`, `http.request.slow`, `ai.call.failed` |
 
