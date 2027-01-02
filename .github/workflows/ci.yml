@@ -44,9 +44,14 @@ jobs:
               + list(pathlib.Path(".github").rglob("*.yaml"))
               + list(pathlib.Path(".").glob("docker-compose*.yml"))
           )
+          # Compose's own merge tags (docker-compose.openbao.yml uses !reset).
+          class Loader(yaml.SafeLoader):
+              pass
+          for tag in ("!reset", "!override"):
+              Loader.add_constructor(tag, lambda loader, node: None)
           for f in files:
               with f.open("r", encoding="utf-8") as fh:
-                  yaml.safe_load(fh)
+                  yaml.load(fh, Loader=Loader)
               print(f"OK: {f}")
           PY
 
@@ -61,6 +66,18 @@ jobs:
                   json.load(fh)
               print(f"OK: {f}")
           PY
+
+  openbao-secrets:
+    name: Secrets from OpenBao (Docker)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: secrets-init against a throwaway OpenBao
+        # docker-compose.openbao.yml and deploy/openbao/openbao-secrets.sh (README.md, Secrets in
+        # OpenBao).
+        run: ./scripts/openbao-secrets-test.sh
 
   backend:
     name: Backend tests & build

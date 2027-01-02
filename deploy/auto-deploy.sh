@@ -24,9 +24,17 @@
 # again in App controls removes it from that file, and the next cycle deploys any newer release
 # as usual.
 #
+# Secrets: from .env, or, when .env sets
+#   COMPOSE_FILE=docker-compose.prod.yml:docker-compose.openbao.yml
+# from the server's shared OpenBao: before each deploy, the one-off secrets-init container copies
+# them into their volume (docker-compose.openbao.yml, README.md "Secrets in OpenBao"). If
+# that fails, nothing is deployed and the running release stays. Either way, a release isn't
+# deployed while a required secret is missing (deploy.config_invalid).
+#
 # Optional environment overrides:
 #   MINDPALACE_APP_DIR       compose directory (default /opt/mind-palace)
-#   MINDPALACE_COMPOSE_FILE  compose file (default docker-compose.prod.yml)
+#   MINDPALACE_COMPOSE_FILE  compose file(s), colon-separated (default: COMPOSE_FILE from .env, else
+#                            docker-compose.prod.yml)
 #   MINDPALACE_BACKEND_IMAGE backend image (default GHCR :latest)
 #   MINDPALACE_WEB_IMAGE     web image (default GHCR :latest)
 #   MINDPALACE_HEALTH_URL    web health endpoint (default http://127.0.0.1:3500/healthz)
@@ -36,7 +44,6 @@
 set -uo pipefail
 
 APP_DIR="${MINDPALACE_APP_DIR:-/opt/mind-palace}"
-COMPOSE_FILE="${MINDPALACE_COMPOSE_FILE:-docker-compose.prod.yml}"
 BACKEND_IMAGE="${MINDPALACE_BACKEND_IMAGE:-ghcr.io/sanath-upadhya/mind-palace-backend:latest}"
 WEB_IMAGE="${MINDPALACE_WEB_IMAGE:-ghcr.io/sanath-upadhya/mind-palace-web:latest}"
 HEALTH_URL="${MINDPALACE_HEALTH_URL:-http://127.0.0.1:3500/healthz}"
@@ -63,6 +70,18 @@ log() {
 trap 'log ERROR deploy.interrupted "deploy run was stopped before it finished"; exit 143' TERM INT
 
 cd "$APP_DIR" || { log ERROR deploy.config_invalid "cannot cd to $APP_DIR"; exit 1; }
+
+# Which compose files: the override, else .env's COMPOSE_FILE (which docker compose reads too, so
+# commands by hand use the same files), else the production file. Set here, not taken from the
+# calling shell, where another app's shortcut may have set its own.
+env_setting() { [ -f .env ] && sed -n "s/^$1=//p" .env | tail -n 1 | tr -d "\"'\r"; }
+COMPOSE_FILE="${MINDPALACE_COMPOSE_FILE:-$(env_setting COMPOSE_FILE)}"
+export COMPOSE_FILE="${COMPOSE_FILE:-docker-compose.prod.yml}"
+unset COMPOSE_PROJECT_NAME
+case ":$COMPOSE_FILE:" in
+  *:docker-compose.openbao.yml:*) OPENBAO=1 ;;
+  *) OPENBAO=0 ;;
+esac
 
 # One deploy at a time; a slow pull/restart must not stack up timer runs.
 exec 9>"$APP_DIR/.deploy.lock"
@@ -91,12 +110,12 @@ check_health() {
 
 compose_up() {
   MINDPALACE_BACKEND_IMAGE="$1" MINDPALACE_WEB_IMAGE="$2" \
-    timeout "$UP_TIMEOUT" docker compose -f "$COMPOSE_FILE" up --detach --wait
+    timeout "$UP_TIMEOUT" docker compose up --detach --wait
 }
 
 running_image_id() {
   local service="$1" cid
-  cid="$(docker compose -f "$COMPOSE_FILE" ps -q "$service" 2>/dev/null || true)"
+  cid="$(docker compose ps -q "$service" 2>/dev/null || true)"
   if [ -n "$cid" ]; then
     docker inspect --format '{{.Image}}' "$cid" 2>/dev/null || true
   fi
@@ -129,6 +148,21 @@ if [ -f "$STATE_FILE" ]; then
     log WARN deploy.release_blocked "skipping $pulled_pair: this release failed a previous deploy; push a fixed release to retry"
     exit 0
   fi
+fi
+
+# The secrets, before anything changes: checked in .env, or copied from OpenBao into their volume.
+if [ "$OPENBAO" -eq 1 ]; then
+  if ! init_out="$(docker compose --profile openbao-init run --rm --no-deps -T secrets-init 2>&1)"; then
+    log ERROR deploy.config_invalid "could not copy the secrets from OpenBao: $(printf '%s' "$init_out" | tail -n 3 | tr '\n' ' '); the running release stays"
+    exit 1
+  fi
+else
+  for name in POSTGRES_PASSWORD MINDPALACE_OWNER_TOKEN; do
+    if [ -z "$(env_setting "$name")" ]; then
+      log ERROR deploy.config_invalid "$name is missing from .env (or add docker-compose.openbao.yml to COMPOSE_FILE); the running release stays"
+      exit 1
+    fi
+  done
 fi
 
 log INFO deploy.started "new release backend=$pulled_backend_id web=$pulled_web_id (running backend=${running_backend_id:-none} web=${running_web_id:-none}); deploying"

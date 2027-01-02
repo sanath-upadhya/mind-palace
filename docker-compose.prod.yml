@@ -10,6 +10,11 @@
 # Usage on the VPS (/opt/mind-palace):
 #   cp .env.prod.example .env   # fill in POSTGRES_PASSWORD and MINDPALACE_OWNER_TOKEN
 #   docker compose -f docker-compose.prod.yml up -d --build --wait
+#
+# Secrets: POSTGRES_PASSWORD, MINDPALACE_OWNER_TOKEN and AI_API_KEY come from .env, or, with
+# docker-compose.openbao.yml added (COMPOSE_FILE in .env), from the server's shared OpenBao. Both
+# are required either way; deploy/auto-deploy.sh checks them before it deploys. They're not
+# required here (":-") only so that the OpenBao file can take them out of .env.
 
 name: mind-palace
 
@@ -31,7 +36,7 @@ services:
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-mindpalace}
       POSTGRES_USER: ${POSTGRES_USER:-mindpalace}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-}
     volumes:
       - mindpalace_pgdata:/var/lib/postgresql/data
     healthcheck:
@@ -57,11 +62,11 @@ services:
     environment:
       SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/${POSTGRES_DB:-mindpalace}
       SPRING_DATASOURCE_USERNAME: ${POSTGRES_USER:-mindpalace}
-      SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+      SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD:-}
       SERVER_FORWARD_HEADERS_STRATEGY: native
       MINDPALACE_SEED_ENABLED: ${MINDPALACE_SEED_ENABLED:-true}
       MINDPALACE_AUTH_ENABLED: ${MINDPALACE_AUTH_ENABLED:-true}
-      MINDPALACE_OWNER_TOKEN: ${MINDPALACE_OWNER_TOKEN:?Set MINDPALACE_OWNER_TOKEN in .env}
+      MINDPALACE_OWNER_TOKEN: ${MINDPALACE_OWNER_TOKEN:-}
       AI_PROVIDER: ${AI_PROVIDER:-precomputed}
       EMBEDDING_PROVIDER: ${EMBEDDING_PROVIDER:-}
       THREADER_PROVIDER: ${THREADER_PROVIDER:-}
