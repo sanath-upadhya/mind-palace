@@ -79,6 +79,20 @@ jobs:
         # OpenBao).
         run: ./scripts/openbao-secrets-test.sh
 
+  backups:
+    name: Database backups (Docker)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Backup and restore against a throwaway database
+        # deploy/backup and docker-compose.backup.yml (README.md, Backups).
+        run: |
+          BACKUP_AGE_RECIPIENT=age1example BACKUP_REMOTE=example:mind-palace \
+            docker compose -f docker-compose.prod.yml -f docker-compose.openbao.yml -f docker-compose.backup.yml config --quiet
+          ./scripts/backup-test.sh
+
   backend:
     name: Backend tests & build
     runs-on: ubuntu-latest

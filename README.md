@@ -183,6 +183,43 @@ Switching over, once, as root on the server:
 
 To go back: `cp /root/mind-palace.env.before-openbao .env` and run step 5 again. Once it has run for a few days, delete `/root/mind-palace.env.before-openbao`, the last copy of the secrets outside OpenBao.
 
+### Backups
+Mind Palace's database can be backed up every night, the same way as the Hold'em app's and Churn of Ages': [`docker-compose.backup.yml`](docker-compose.backup.yml) adds a `backup` service ([`deploy/backup/`](deploy/backup/)) that runs `pg_dump` at `BACKUP_AT` (default 04:30 UTC), encrypts the dump with age to the same public key, keeps 3 copies in its volume and copies each one off the server with rclone, to the same bucket in its own folder (7 daily, 4 weekly, 6 monthly). The private key stays in your password manager, so nobody with the server, or the bucket, can read a backup without it. `deploy/auto-deploy.sh` also takes a backup before each new release, and deploys nothing if that fails. The service shows as unhealthy after a failed backup, and `HEALTHCHECKS_BACKUP_URL` can ping Healthchecks.io after each one. Its image is built on the server from `deploy/backup/`; after a change there, run `docker compose build backup && docker compose up -d backup`.
+
+It's switched on by `docker-compose.backup.yml` in `COMPOSE_FILE` in `.env`, with two settings there. As root on the server:
+
+1. Pull this change (the timer never pulls the checkout):
+   ```bash
+   cd /opt/mind-palace && unset COMPOSE_FILE COMPOSE_PROJECT_NAME && git pull --ff-only origin main
+   ```
+2. Add the settings to `.env`. `BACKUP_AGE_RECIPIENT` is the same as in `/etc/holdem/holdem.env` (this copies it); `BACKUP_REMOTE` is the same bucket as the Hold'em app's `BACKUP_REMOTE`, with `mind-palace` as the last folder:
+   ```bash
+   grep '^BACKUP_AGE_RECIPIENT=' /etc/holdem/holdem.env >> .env
+   ```
+   ```bash
+   grep '^BACKUP_REMOTE=' /etc/holdem/holdem.env /etc/churn/churn.env
+   ```
+   ```bash
+   echo 'BACKUP_REMOTE=b2:YOUR-BUCKET/mind-palace' >> .env    # the bucket from the line above
+   ```
+3. Add the file to `COMPOSE_FILE` (or add the line, if `.env` has none yet):
+   ```bash
+   grep -q '^COMPOSE_FILE=' .env && sed -i '/^COMPOSE_FILE=/ s/$/:docker-compose.backup.yml/' .env || echo 'COMPOSE_FILE=docker-compose.prod.yml:docker-compose.backup.yml' >> .env
+   ```
+4. Build and start the backup service:
+   ```bash
+   docker compose build backup && docker compose up -d --no-deps backup
+   ```
+5. Take the first backup now and check it reached the bucket. The first command ends with a `backup_done` line; the second lists the file:
+   ```bash
+   docker compose exec backup backup.sh
+   ```
+   ```bash
+   docker compose exec backup sh -c 'rclone lsf "$BACKUP_REMOTE/daily"'
+   ```
+
+To restore (replaces everything in the database): copy a backup out (`docker compose cp backup:/backups/<file> .`, or `rclone copy` from the bucket), put the age private key in a file, and run `./scripts/restore-backup.sh <file> <key-file>`, which stops the backend, restores and starts it again. Delete the key file afterwards. CI runs [`scripts/backup-test.sh`](scripts/backup-test.sh), a backup and restore against a throwaway database.
+
 ## Logging
 Production logs are one JSON object per line, and every line worth alerting on carries a stable `event` name. See [docs/logging.md](docs/logging.md) for the event catalogue and suggested alerts.
 
